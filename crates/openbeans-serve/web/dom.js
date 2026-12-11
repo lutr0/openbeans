@@ -308,12 +308,12 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiJson(path, { method = 'GET', query = null, body = undefined, signal = undefined } = {}) {
+export async function apiJson(path, { method = 'GET', query = null, body = undefined, signal = undefined, headers = undefined } = {}) {
   const url = apiUrl(path, query);
   const opts = {
     method,
     credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...headers },
     signal,
   };
   if (body !== undefined) {

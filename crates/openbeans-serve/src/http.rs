@@ -1,15 +1,20 @@
+#[cfg(test)]
+mod update_tests;
+
 use std::{
     borrow::Cow,
     fs::File,
     io::{self, Cursor, Read, Write},
+    sync::Mutex,
 };
 
+use openbeans_update::Binary;
 use serde::Serialize;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
 use crate::{
     api,
-    auth::{self, Auth},
+    auth::{self, Auth, Authentication},
     mutations,
     privacy::scrub,
     state::LedgerState,
@@ -50,6 +55,9 @@ impl ApiError {
     pub fn internal() -> Self {
         Self::new(500, "Could not complete the request")
     }
+    pub fn bad_gateway(message: &'static str) -> Self {
+        Self::new(502, message)
+    }
 
     fn new(status: u16, message: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -68,9 +76,6 @@ impl ApiError {
         reply.status = self.status;
         if self.status == 401 {
             reply = reply.with_header("WWW-Authenticate", "Bearer realm=\"OpenBeans\"");
-        }
-        if self.status == 405 {
-            reply = reply.with_header("Allow", "GET, HEAD, POST");
         }
         reply
     }
@@ -234,6 +239,10 @@ pub(crate) struct Router {
     pub auth: Auth,
     pub base_path: String,
     pub local_only: bool,
+    pub update_binary: Binary,
+    pub update_check: Mutex<()>,
+    #[cfg(test)]
+    pub update_source: Option<(&'static str, String)>,
 }
 
 impl Router {
@@ -293,8 +302,15 @@ impl Router {
             return self.auth.status(request, self.ledger.read_only);
         }
         let login = post && path == "/api/auth/login";
-        if !login && !self.auth.authenticated(request) {
-            return Err(ApiError::unauthorized());
+        let authentication = if login {
+            Authentication::Anonymous
+        } else {
+            self.auth
+                .authenticate(request)
+                .ok_or_else(ApiError::unauthorized)?
+        };
+        if path == "/api/update/check" {
+            return self.check_update(request, authentication);
         }
         let params = get.then(|| Params::read(query));
         if let Some(params) = params {
@@ -306,9 +322,12 @@ impl Router {
             };
         }
         if !post {
-            return Err(ApiError::new(405, "Only GET, HEAD and POST are supported"));
+            return Ok(method_not_allowed(
+                "GET, HEAD, POST",
+                "Only GET, HEAD and POST are supported",
+            ));
         }
-        auth::verify_post_origin(request)?;
+        auth::verify_origin(request)?;
         let workflow = matches!(
             path,
             "/api/quick-add/preview"
@@ -348,6 +367,51 @@ impl Router {
             _ => mutations::post(&path, &body, &self.ledger),
         }
     }
+
+    fn check_update(&self, request: &Request, authentication: Authentication) -> ApiResult<Reply> {
+        if request.method() != &Method::Get {
+            return Ok(method_not_allowed("GET", "Only GET is supported"));
+        }
+        auth::verify_origin(request)?;
+        if header(request, "Sec-Fetch-Site").is_some_and(|site| site != "same-origin")
+            || header(request, "Sec-Fetch-Mode")
+                .is_some_and(|mode| !matches!(mode, "cors" | "same-origin"))
+            || header(request, "Sec-Fetch-Dest").is_some_and(|dest| dest != "empty")
+            || header(request, "Sec-Purpose").is_some()
+            || header(request, "Purpose").is_some()
+        {
+            return Err(ApiError::forbidden(
+                "Updates can only be checked by an explicit same-origin API request",
+            ));
+        }
+        // Browser navigation and prefetch cannot set the action header. A valid
+        // bearer token already indicates an explicit API request from a terminal.
+        if !matches!(authentication, Authentication::Bearer)
+            && header(request, "X-OpenBeans-Action") != Some("check-update")
+        {
+            return Err(ApiError::forbidden("Send X-OpenBeans-Action: check-update"));
+        }
+        let _in_progress = self.update_check.try_lock().map_err(|_| {
+            ApiError::conflict("An update check is already in progress. Try again shortly.")
+        })?;
+
+        #[cfg(not(test))]
+        let (repo, api_base) = (None, None);
+        #[cfg(test)]
+        let (repo, api_base) = self
+            .update_source
+            .as_ref()
+            .map_or((None, None), |(repo, base)| {
+                (Some(*repo), Some(base.as_str()))
+            });
+        api::check_update(repo, api_base, self.update_binary)
+    }
+}
+
+fn method_not_allowed(allow: &'static str, message: &'static str) -> Reply {
+    ApiError::new(405, message)
+        .reply()
+        .with_header("Allow", allow)
 }
 
 fn read_body(request: &mut Request, cap: usize) -> ApiResult<Vec<u8>> {

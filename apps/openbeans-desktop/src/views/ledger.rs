@@ -3,12 +3,15 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
 };
 
 use chrono::Datelike;
 use openbeans_core::{Balance, Custom, Diagnostic, Entry, EntryCounts, Note, Severity, SourceSpan};
 use openbeans_store::{BudgetReport, BudgetRow, JournalFilter};
-use rune::{Color, El, GrowthSpec, col, el, row};
+use openbeans_update::{Binary, UpdateCheck, check_latest_release};
+use rune::{Color, El, GrowthSpec, Waker, col, el, row};
 
 use crate::{
     charts::{fmt_money_value, fmt_percent},
@@ -30,6 +33,63 @@ pub struct LedgerUi {
     tab: Detail,
     metrics: RefCell<Metrics>,
     budget: RefCell<Option<MonthlyBudgets>>,
+    update: UpdateUi,
+}
+
+type CheckResult = Result<UpdateCheck, &'static str>;
+
+#[derive(Default)]
+struct UpdateUi {
+    waker: Option<Waker>,
+    pending: Option<Receiver<CheckResult>>,
+    result: Option<CheckResult>,
+}
+
+impl LedgerUi {
+    pub(crate) fn set_waker(&mut self, waker: Waker) {
+        self.update.waker = Some(waker);
+    }
+
+    pub(crate) fn poll_update(&mut self) -> bool {
+        let Some(receiver) = &self.update.pending else {
+            return false;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("Update check stopped. Try again."),
+        };
+        self.update.pending = None;
+        self.update.result = Some(result);
+        true
+    }
+
+    fn check_updates(&mut self) {
+        if self.update.pending.is_some() {
+            return;
+        }
+        let waker = self.update.waker.clone();
+        let (send, receive) = mpsc::channel();
+        self.update.result = None;
+        match thread::Builder::new()
+            .name("openbeans-update".into())
+            .spawn(move || {
+                let result =
+                    check_latest_release(None, env!("CARGO_PKG_VERSION"), None, Binary::Desktop)
+                        .map_err(
+                            |_| "Could not check for updates. Check your connection and try again.",
+                        );
+                let _ = send.send(result);
+                if let Some(waker) = waker {
+                    waker();
+                }
+            }) {
+            Ok(_) => self.update.pending = Some(receive),
+            Err(_) => {
+                self.update.result = Some(Err("Could not start the update check. Try again."))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
@@ -187,9 +247,68 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
                 .child(mono("SOURCE / AUDIT", 10.0, p.accent))
                 .child(strong("Ledger & Stats", 27.0, p.ink)),
         )
+        .child(update_control(s, p))
         .child(summary)
         .child(details);
     scroll(p, "ledger-stats-page", body)
+}
+
+fn update_control(s: &Beans, p: &Palette) -> El {
+    let update = &s.ledger.update;
+    let pending = update.pending.is_some();
+    let check = row()
+        .key("ledger-update")
+        .center_y()
+        .gap(9.0)
+        .child(mono(
+            concat!("OpenBeans v", env!("CARGO_PKG_VERSION")),
+            11.0,
+            p.secondary,
+        ))
+        .child(
+            button(p, "check-for-updates", "Check for updates", false)
+                .disabled(pending)
+                .on_press(|s: &mut Beans| s.ledger.check_updates()),
+        );
+    let status = match &update.result {
+        _ if pending => label("Checking GitHub...", 12.0, p.secondary),
+        Some(Err(message)) => label(*message, 12.0, p.amber).wrap(),
+        Some(Ok(release)) => label(release.status(), 12.0, p.ink).wrap(),
+        None => return check,
+    };
+    let mut panel = col().gap(5.0).child(check).child(status.role("status"));
+    if let Some(Ok(release)) = &update.result
+        && release.update_available
+    {
+        let actions = row().gap(8.0).center_y().child(
+            button(p, "update-release-link", "Release on GitHub", false).on_press_tx(
+                |s: &mut Beans, tx| {
+                    if let Some(Ok(release)) = &s.ledger.update.result
+                        && tx.open_url(&release.release_url).is_err()
+                    {
+                        s.toast("Could not open the release page");
+                    }
+                },
+            ),
+        );
+        panel = if release.can_install() {
+            panel.child(
+                actions.child(
+                    button(p, "copy-update-command", "Copy update command", false)
+                        .help(Binary::Desktop.update_command())
+                        .on_press_tx(|s: &mut Beans, tx| {
+                            tx.copy(Binary::Desktop.update_command());
+                            s.toast("Update command copied");
+                        }),
+                ),
+            )
+        } else {
+            panel
+                .child(label(release.install_hint(), 12.0, p.secondary).wrap())
+                .child(actions)
+        };
+    }
+    panel
 }
 
 fn entry_counts(p: &Palette, c: EntryCounts) -> El {

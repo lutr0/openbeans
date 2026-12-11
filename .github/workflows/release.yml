@@ -1,0 +1,257 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v0.2.2). Run from the default branch.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - name: Select release tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+              echo 'Dispatch this workflow from the default branch.' >&2
+              exit 1
+            fi
+            tag=$INPUT_TAG
+          else
+            tag=${GITHUB_REF#refs/tags/}
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo 'Expected a vMAJOR.MINOR.PATCH tag, optionally with a prerelease suffix.' >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" == *-* ]]; then
+            echo 'prerelease=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'prerelease=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - name: Verify tagged workspace version
+        id: version
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open('Cargo.toml', 'rb') as manifest:
+              version = tomllib.load(manifest)['workspace']['package']['version']
+          tag = os.environ['TAG']
+          if tag != f'v{version}':
+              raise SystemExit(f'Release tag {tag} does not match workspace version {version}.')
+          PY
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  cli:
+    name: CLI (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - name: Build CLI
+        shell: bash
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release -p openbeans-cli --target "$TARGET"
+      - name: Test Windows executable replacement
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo test --locked -p openbeans-update --target "$TARGET"
+      - name: Package CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          test "$(target/"$TARGET"/release/openbeans --version)" = "openbeans ${TAG#v}"
+          mkdir dist
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "dist/openbeans-$TAG-$TARGET.tar.gz" -C "target/$TARGET/release" openbeans
+      - name: Package CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $binary = "target/$env:TARGET/release/openbeans.exe"
+          $version = & $binary --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "openbeans $($env:TAG.Substring(1))") {
+            throw "Unexpected CLI version: $version"
+          }
+          New-Item -ItemType Directory -Path dist
+          Compress-Archive -LiteralPath $binary -DestinationPath "dist/openbeans-$env:TAG-$env:TARGET.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-cli-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-apple-darwin
+            runner: macos-15
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libdbus-1-dev libgtk-3-dev
+      - name: Build and package desktop
+        shell: bash
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release -p openbeans-desktop --target "$TARGET"
+          test "$(target/"$TARGET"/release/openbeans-desktop --version)" = "openbeans-desktop ${TAG#v}"
+          mkdir dist
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "dist/openbeans-desktop-$TAG-$TARGET.tar.gz" -C "target/$TARGET/release" openbeans-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, cli, desktop]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.cli.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: openbeans-release-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Publish verified asset set
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          verify_tag() {
+            local ref="refs/tags/$TAG" remote commit
+            remote=$(git ls-remote "https://github.com/$GH_REPO.git" "$ref" "$ref^{}")
+            commit=$(awk -v ref="$ref" '
+              $2 == ref { direct = $1 }
+              $2 == ref "^{}" { peeled = $1 }
+              END { print (peeled ? peeled : direct) }
+            ' <<< "$remote")
+            if [[ "$commit" != "$BUILD_COMMIT" ]]; then
+              echo "$TAG no longer points at the built commit $BUILD_COMMIT." >&2
+              exit 1
+            fi
+          }
+          verify_tag
+
+          required=(
+            "openbeans-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+            "openbeans-$TAG-aarch64-apple-darwin.tar.gz"
+            "openbeans-$TAG-x86_64-apple-darwin.tar.gz"
+            "openbeans-$TAG-x86_64-pc-windows-msvc.zip"
+          )
+          for archive in "${required[@]}"; do
+            if [[ ! -s "$archive" ]]; then
+              echo "Missing required CLI asset: $archive" >&2
+              exit 1
+            fi
+          done
+          archives=("${required[@]}")
+          optional=(
+            "openbeans-desktop-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+            "openbeans-desktop-$TAG-aarch64-apple-darwin.tar.gz"
+          )
+          for archive in "${optional[@]}"; do
+            if [[ -s "$archive" ]]; then
+              archives+=("$archive")
+            fi
+          done
+          sha256sum -- "${archives[@]}" > SHA256SUMS.txt
+
+          # Keep the release out of /releases/latest until every asset is uploaded.
+          if release=$(gh release view "$TAG" --json isDraft,assets 2>/dev/null); then
+            if [[ $(jq -r .isDraft <<< "$release") != true ]]; then
+              for asset in "${required[@]}" SHA256SUMS.txt; do
+                if ! jq -e --arg asset "$asset" '.assets | any(.name == $asset and .size > 0)' <<< "$release" >/dev/null; then
+                  echo "Published release $TAG is missing $asset. Repair the release before rerunning." >&2
+                  exit 1
+                fi
+              done
+              echo "$TAG is already published; leaving the release unchanged."
+              exit 0
+            fi
+            # A previous attempt may have uploaded a desktop archive excluded by this run.
+            for archive in "${optional[@]}"; do
+              if [[ ! -s "$archive" ]] && jq -e --arg archive "$archive" '.assets | any(.name == $archive)' <<< "$release" >/dev/null; then
+                gh release delete-asset "$TAG" "$archive" --yes
+              fi
+            done
+          else
+            gh release create "$TAG" --verify-tag --draft --generate-notes --prerelease="$PRERELEASE"
+          fi
+          gh release upload "$TAG" "${archives[@]}" SHA256SUMS.txt --clobber
+          verify_tag
+          gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"

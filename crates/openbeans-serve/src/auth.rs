@@ -24,6 +24,12 @@ struct Session {
     expires: Instant,
 }
 
+pub(crate) enum Authentication {
+    Anonymous,
+    Bearer,
+    Session,
+}
+
 pub(crate) struct Auth {
     token: Option<Hash>,
     sessions: Mutex<VecDeque<Session>>,
@@ -41,9 +47,9 @@ impl Auth {
         self.token.is_some()
     }
 
-    pub fn authenticated(&self, request: &Request) -> bool {
+    pub fn authenticate(&self, request: &Request) -> Option<Authentication> {
         let Some(expected) = &self.token else {
-            return true;
+            return Some(Authentication::Anonymous);
         };
         if header(request, "Authorization")
             .and_then(|value| value.split_once(' '))
@@ -51,18 +57,19 @@ impl Auth {
                 scheme.eq_ignore_ascii_case("bearer") && matches(expected, token)
             })
         {
-            return true;
+            return Some(Authentication::Bearer);
         }
-        let Some(cookie) = session_cookie(request) else {
-            return false;
-        };
+        let cookie = session_cookie(request)?;
         let now = Instant::now();
-        self.sessions.lock().is_ok_and(|sessions| {
-            let supplied = digest(cookie);
-            sessions
-                .iter()
-                .any(|session| session.expires > now && equal(&session.digest, &supplied))
-        })
+        self.sessions
+            .lock()
+            .is_ok_and(|sessions| {
+                let supplied = digest(cookie);
+                sessions
+                    .iter()
+                    .any(|session| session.expires > now && equal(&session.digest, &supplied))
+            })
+            .then_some(Authentication::Session)
     }
 
     pub fn status(&self, request: &Request, read_only: bool) -> ApiResult<Reply> {
@@ -74,7 +81,7 @@ impl Auth {
         }
         Reply::json(Status {
             auth_required: self.required(),
-            authenticated: self.authenticated(request),
+            authenticated: self.authenticate(request).is_some(),
             read_only,
         })
     }
@@ -187,7 +194,7 @@ pub(crate) fn loopback_host(request: &Request) -> bool {
     })
 }
 
-pub(crate) fn verify_post_origin(request: &Request) -> ApiResult<()> {
+pub(crate) fn verify_origin(request: &Request) -> ApiResult<()> {
     if let Some(origin) = header(request, "Origin") {
         let actual = origin
             .split_once("://")

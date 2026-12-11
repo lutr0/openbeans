@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod benchmark;
+mod update;
 
 use std::{
     fs,
@@ -11,8 +12,10 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use openbeans_serve::{ServeConfig, Server, generate_token};
+use openbeans_update::Binary;
 
 pub use benchmark::bench;
+pub use update::UpdateArgs;
 
 #[derive(Args)]
 pub struct LedgerArgs {
@@ -64,17 +67,20 @@ pub struct ServeArgs {
 }
 
 impl ServeArgs {
-    pub fn run(self) -> Result<()> {
+    pub fn run(self, binary: Binary) -> Result<()> {
         let (token, generated) = credentials(self.token, self.token_file, self.generate_token)?;
-        let server = Server::start(ServeConfig {
-            ledger: self.ledger.file.or(self.ledger.ledger).unwrap_or_default(),
-            bind: self.bind,
-            token,
-            allow_unauthenticated: self.allow_unauthenticated,
-            read_only: self.read_only,
-            watch: !self.no_watch,
-            base_path: self.base_path.clone(),
-        })?;
+        let server = Server::start_with_binary(
+            ServeConfig {
+                ledger: self.ledger.file.or(self.ledger.ledger).unwrap_or_default(),
+                bind: self.bind,
+                token,
+                allow_unauthenticated: self.allow_unauthenticated,
+                read_only: self.read_only,
+                watch: !self.no_watch,
+                base_path: self.base_path.clone(),
+            },
+            binary,
+        )?;
         {
             let mut stdout = io::stdout().lock();
             writeln!(

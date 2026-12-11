@@ -935,6 +935,18 @@ button {
   gap: 8px;
 }
 
+.ob-update-details:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ob-update-details p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* KPI Grid */
 .ob-kpi-grid {
   display: grid;

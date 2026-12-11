@@ -15,6 +15,7 @@ hex.workspace = true
 num-bigint.workspace = true
 openbeans-core.workspace = true
 openbeans-store.workspace = true
+openbeans-update.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

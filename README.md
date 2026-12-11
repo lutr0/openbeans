@@ -19,19 +19,40 @@ Your `.beancount` files and Git history stay canonical. OpenBeans indexes them i
 
 ## Quick Start
 
-### Prerequisites
+### Install & Update
 
-- **Rust toolchain** (automatically selected via [`rust-toolchain.toml`](rust-toolchain.toml))
-- Optional: `pdftoppm` (`poppler-utils`) if you want inline PDF receipt previews in the Inspector
+Install the headless CLI on Linux or macOS:
 
-### 1. Try the built-in 25,333-entry demo ledger
+```sh
+curl -fsSL https://raw.githubusercontent.com/lutr0/openbeans/main/install.sh | sh
+```
 
-Running OpenBeans with no arguments generates a realistic 12-year, 17-file US/USD household demo ledger (24,087 transactions, 311 accounts, 375 balance assertions, 313 custom/budget directives, 138 prices, 95 notes, 8 saved BQL queries) so you can test performance right away:
+To also install the desktop app where a prebuilt archive is available:
 
-```bash
+```sh
+curl -fsSL https://raw.githubusercontent.com/lutr0/openbeans/main/install.sh | sh -s -- --desktop
+```
+
+Run `openbeans update` to install a newer stable release, or `openbeans update --check` to check without installing. For the desktop app, use `openbeans-desktop update`. See the [installation and update guide](docs/GUIDE.md#install--update) for Windows downloads, supported platforms, and more options.
+
+**Build from source** with the Rust toolchain selected by [`rust-toolchain.toml`](rust-toolchain.toml). Use this for Linux ARM64, where prebuilt archives are not published, or any platform missing the binary you need:
+
+```sh
 git clone https://github.com/lutr0/openbeans.git
 cd openbeans
 cargo run --release -p openbeans-desktop
+# Or try the headless browser server:
+cargo run --release -p openbeans-cli -- serve --demo
+```
+
+Optional: install `pdftoppm` (`poppler-utils`) for inline PDF receipt previews in the Inspector.
+
+### 1. Try the built-in 25,333-entry demo ledger
+
+Run the desktop app with no arguments to try a realistic 12-year, 17-file US/USD household demo ledger (24,087 transactions, 311 accounts, 375 balance assertions, 313 custom/budget directives, 138 prices, 95 notes, 8 saved BQL queries):
+
+```bash
+openbeans-desktop
 ```
 
 ### 2. Open your own `.beancount` ledger
@@ -39,9 +60,9 @@ cargo run --release -p openbeans-desktop
 Pass your root `.beancount` file directly on the command line (multi-file `include` trees and globs are followed automatically):
 
 ```bash
-cargo run --release -p openbeans-desktop -- /path/to/main.beancount
+openbeans-desktop /path/to/main.beancount
 # or
-cargo run --release -p openbeans-desktop -- --file /path/to/main.beancount
+openbeans-desktop --file /path/to/main.beancount
 ```
 
 You can also open any `.beancount` or `.bean` file while running with **`Ctrl+O`** (`Cmd+O` on macOS) or by **dragging and dropping** it onto the window.
@@ -49,15 +70,14 @@ You can also open any `.beancount` or `.bean` file while running with **`Ctrl+O`
 ### 3. Run the built-in benchmark
 
 ```bash
-cargo run --release -p openbeans-desktop -- --bench
+openbeans-desktop --bench
 ```
 
 ### 4. Serve the same ledger in a browser
 
 ```bash
-cargo build --release -p openbeans-cli
-./target/release/openbeans serve --demo
-./target/release/openbeans serve ./main.beancount --read-only
+openbeans serve --demo
+openbeans serve ./main.beancount --read-only
 ```
 
 Open <http://127.0.0.1:8787/>. The CLI needs no GPU, display server, Node.js, or private network service. `openbeans-desktop serve`, for users who already have the desktop binary, accepts the same options. Use `openbeans bench [LEDGER]` for the headless benchmark.
@@ -166,7 +186,7 @@ Measured with `cargo run --release -p openbeans-desktop -- --bench` on the 25,33
 
 ## Architecture
 
-OpenBeans is a five-crate Rust workspace (`#![forbid(unsafe_code)]`):
+OpenBeans is a six-crate Rust workspace (`#![forbid(unsafe_code)]`):
 
 ```text
 openbeans/
@@ -175,7 +195,8 @@ openbeans/
 ├── crates/openbeans-store  # Disposable SQLite WAL + FTS5 index, persistent disk cache,
 │                           # atomic incremental updates, rollups, running balances, multi-year queries
 ├── crates/openbeans-serve  # Headless HTTP, token and session auth, bounded JSON API, embedded web app
-├── apps/openbeans-cli      # Headless openbeans serve and openbeans bench commands
+├── crates/openbeans-update # Release checks and verified binary updates
+├── apps/openbeans-cli      # Headless openbeans serve, bench, and update commands
 └── apps/openbeans-desktop  # Rune native GPU desktop app and optional serve command
 ```
 

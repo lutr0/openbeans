@@ -5,6 +5,7 @@ import {
   el,
   icon,
   apiJson,
+  ApiError,
   apiUrl,
   formatDecimal,
   formatMoney,
@@ -17,6 +18,7 @@ import {
   formatLatency,
   signClass,
   debounce,
+  copyToClipboard,
   downloadTextFile,
   formatUnifiedDiff,
   tableWrap,
@@ -1412,6 +1414,103 @@ function renderBqlResult(host, res, { onPage }) {
 // ============================================================================
 // 6. LEDGER & STATS WORKSPACE
 // ============================================================================
+function releaseLink(releaseUrl) {
+  try {
+    const url = new URL(releaseUrl);
+    if (url.origin === 'https://github.com' && !url.username && !url.password && !url.search && !url.hash
+      && /^\/[^/]+\/[^/]+\/releases\/tag\/[^/]+$/.test(url.pathname)) {
+      return el('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer', text: 'View release on GitHub' });
+    }
+  } catch {
+    // An invalid release URL is not a link.
+  }
+  return null;
+}
+
+function updateDetails(update, signal) {
+  const details = [releaseLink(update.release_url)];
+  if (update.notes_summary) {
+    details.push(el('p', { class: 'text-secondary', text: update.notes_summary }));
+  }
+  if (update.install_hint) {
+    details.push(el('p', { class: 'text-secondary', text: update.install_hint }));
+    return details;
+  }
+  const command = el('input', {
+    type: 'text', class: 'ob-input mono', readonly: true, size: update.update_command.length,
+    'aria-label': 'Terminal update command', value: update.update_command,
+  });
+  const feedback = el('span', { role: 'status', class: 'text-secondary' });
+  const copy = el('button', {
+    type: 'button', class: 'ob-btn', text: 'Copy update command',
+    onClick: async () => {
+      try {
+        await copyToClipboard(command.value);
+        if (!signal.aborted) feedback.textContent = 'Command copied.';
+      } catch {
+        if (signal.aborted) return;
+        command.focus();
+        command.select();
+        feedback.textContent = 'Clipboard unavailable. Copy the selected command manually.';
+      }
+    },
+  });
+  details.push(el('div', { class: 'ob-toolbar' }, command, copy, feedback));
+  return details;
+}
+
+function renderUpdateCheck(currentVersion, signal) {
+  const status = el('span', { role: 'status', class: 'text-secondary' });
+  const details = el('div', { class: 'ob-update-details', hidden: true });
+  let checking = false;
+  const check = el('button', {
+    type: 'button', class: 'ob-btn', text: 'Check for updates',
+    'aria-describedby': 'ledger-update-privacy',
+    onClick: async () => {
+      if (checking) return;
+      checking = true;
+      check.setAttribute('aria-disabled', 'true');
+      details.hidden = true;
+      status.textContent = 'Checking GitHub for updates…';
+      try {
+        const update = await apiJson('api/update/check', {
+          headers: { 'X-OpenBeans-Action': 'check-update' },
+          signal,
+        });
+        if (signal.aborted) return;
+        if (update.update_available) {
+          status.textContent = `Update available: v${update.latest_version}`;
+          details.replaceChildren(...updateDetails(update, signal).filter(Boolean));
+          details.hidden = false;
+        } else {
+          status.textContent = `Up to date (v${update.current_version})`;
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          status.textContent = err instanceof ApiError ? err.message : 'Could not check for updates. Try again.';
+        }
+      } finally {
+        checking = false;
+        check.removeAttribute('aria-disabled');
+      }
+    },
+  });
+  return el('section', { class: 'ob-card', 'aria-labelledby': 'ledger-update-title' },
+    el('div', { class: 'ob-card-head' },
+      el('div', {},
+        el('h2', { class: 'ob-card-title', id: 'ledger-update-title', text: 'OpenBeans updates' }),
+        el('p', { class: 'ob-card-sub', id: 'ledger-update-privacy', text: 'Checks GitHub only when you ask.' }),
+      ),
+      el('div', { class: 'ob-toolbar' },
+        el('span', { class: 'ob-pill mono', text: `Current version v${currentVersion}` }),
+        check,
+        status,
+      ),
+    ),
+    details,
+  );
+}
+
 export async function renderLedger(root, ctx, signal) {
   const ls = ctx.state.ledgerTab || 'manifest';
   root.replaceChildren(loadingCard('Loading ledger statistics...'));
@@ -1635,7 +1734,12 @@ export async function renderLedger(root, ctx, signal) {
       }),
     );
 
-    root.replaceChildren(head, el('div', { class: 'ob-grid-2' }, countsCard, telemetryCard), sectionCard);
+    root.replaceChildren(
+      head,
+      renderUpdateCheck(ctx.state.health.version, signal),
+      el('div', { class: 'ob-grid-2' }, countsCard, telemetryCard),
+      sectionCard,
+    );
   } catch (err) {
     if (!signal.aborted) root.replaceChildren(errorBanner(err, () => ctx.refreshWorkspace()));
   }

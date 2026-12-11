@@ -16,4 +16,5 @@ clap.workspace = true
 openbeans-core.workspace = true
 openbeans-serve.workspace = true
 openbeans-store.workspace = true
+openbeans-update.workspace = true
 tempfile.workspace = true

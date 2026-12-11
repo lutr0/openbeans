@@ -4,6 +4,39 @@ This guide covers day-to-day workflows, how OpenBeans keeps your plain-text `.be
 
 ---
 
+## Install & Update
+
+On Linux or macOS, install the latest stable CLI release without Rust or a desktop session:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lutr0/openbeans/main/install.sh | sh
+```
+
+To install the optional desktop app alongside the CLI, replace `| sh` with `| sh -s -- --desktop`. The installer verifies the downloads against the release's `SHA256SUMS.txt` and writes to `~/.local/bin` by default. Set `OPENBEANS_INSTALL_DIR` to change the destination or `OPENBEANS_VERSION` to install a specific tag. For a piped installer, set these variables on the `sh` command after the pipe.
+
+The [Releases page](https://github.com/lutr0/openbeans/releases) has CLI archives for Linux x86-64, Apple Silicon and Intel macOS, and Windows x86-64. On Windows, compare `Get-FileHash -Algorithm SHA256` for the downloaded ZIP with its line in `SHA256SUMS.txt`, then extract `openbeans.exe` to a directory on your `PATH`.
+
+Desktop archives are optional and published for Linux x86-64 and Apple Silicon when those builds succeed. If the desktop archive is unavailable, the installer lets you know and installs only the CLI. Linux ARM64 is recognized but has no prebuilt archives. If your platform or binary is missing, run `cargo build --release -p openbeans-cli` or `cargo build --release -p openbeans-desktop` from an OpenBeans checkout and find the executable under `target/release/`.
+
+### Update from the command line
+
+| Command | What it does |
+|---|---|
+| `openbeans update` or `openbeans update --yes` | Install the latest stable release if it is newer than the running version. |
+| `openbeans update --check` | Check for a newer stable release without installing anything. |
+| `openbeans update --version v0.2.2` | Install a specific release, even if it is not newer. |
+| `openbeans update --dry-run` | Download and verify the checksum and archive for an available update without replacing the executable. |
+
+Use the same flags with `openbeans-desktop update` to update the desktop executable. Updating one binary does not update the other. Run the updater from an account that can write to the executable's directory. If you build from source or no matching archive is available, update your checkout and rebuild the relevant package instead.
+
+The updater runs the verified candidate with `--version` before replacing your executable. If Windows locks the running executable, a helper waits for the updater to exit and then replaces it. Wait for the helper to report completion before reopening OpenBeans.
+
+### Check from the browser or desktop app
+
+Open **Ledger & Stats (`6`)** and select **Check for updates**. If a newer stable release is available, the app shows its version, a link to the GitHub release, and the command for the running binary or instructions to rebuild if no archive is available. The button only checks; it never installs anything. OpenBeans does not contact GitHub to check for updates on startup or in the background.
+
+---
+
 ## 1. Plain-Text Files Are Always the Source of Truth
 
 OpenBeans never asks you to migrate away from plain-text `.beancount` files or Git:
@@ -27,7 +60,7 @@ OpenBeans never asks you to migrate away from plain-text `.beancount` files or G
 
 ### Browser server
 
-Build just the headless binary with `cargo build --release -p openbeans-cli`. Use `./target/release/openbeans serve --demo` or `./target/release/openbeans serve ./main.beancount`, then open <http://127.0.0.1:8787/>. `--file` is equivalent to the positional path. The desktop binary also accepts `serve`. Both serve the same responsive UI with the eight workspaces and Espresso Dark / Archival Paper Light themes.
+Use `openbeans serve --demo` or `openbeans serve ./main.beancount`, then open <http://127.0.0.1:8787/>. `--file` is equivalent to the positional path. The desktop binary also accepts `serve`. Both serve the same responsive UI with the eight workspaces and Espresso Dark / Archival Paper Light themes.
 
 - **Network access:** Loopback is the default. A LAN bind such as `--bind 0.0.0.0:8787 --token YOUR_SECRET` requires a token unless you explicitly pass `--allow-unauthenticated`. That override makes all data, including attachments, available to anyone who can reach the server.
 - **Credentials:** Pass `--token-file PATH`, set `OPENBEANS_TOKEN`, or use `--generate-token` to print a random token once on startup. Sign in with the token in your browser; API clients send `Authorization: Bearer <token>`. Keep the printed token or token file private.

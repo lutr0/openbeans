@@ -11,6 +11,7 @@ use openbeans_core::attachments::{
 };
 use openbeans_core::{Amount, Decimal, Entry, SourceSpan, Transaction};
 use openbeans_store::{AccountTimelineItem, JournalFilter, JournalRow, OmniboxHit, Store};
+use openbeans_update::{Binary, check_latest_release};
 use serde::Serialize;
 use serde_json::json;
 
@@ -57,6 +58,31 @@ pub(crate) fn get(path: &str, params: &Params, state: &LedgerState) -> ApiResult
             },
         },
     }
+}
+
+pub(crate) fn check_update(
+    repo: Option<&str>,
+    api_base: Option<&str>,
+    binary: Binary,
+) -> ApiResult<Reply> {
+    let release = check_latest_release(repo, env!("CARGO_PKG_VERSION"), api_base, binary)
+        .map_err(|_| {
+            ApiError::bad_gateway(
+                "Could not check for updates. Check the server's internet connection and try again.",
+            )
+        })?;
+    let install_hint =
+        (release.update_available && !release.can_install()).then(|| release.install_hint());
+    Reply::json(json!({
+        "current_version": release.current_version,
+        "latest_version": release.latest_version,
+        "update_available": release.update_available,
+        "release_url": release.release_url,
+        "published_at": release.published_at,
+        "notes_summary": release.notes_summary,
+        "update_command": binary.update_command(),
+        "install_hint": install_hint,
+    }))
 }
 
 fn transaction_id(raw: &str) -> ApiResult<i64> {

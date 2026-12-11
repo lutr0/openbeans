@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use openbeans_cli::{LedgerArgs, ServeArgs, bench};
+use openbeans_cli::{LedgerArgs, ServeArgs, UpdateArgs, bench};
+use openbeans_update::Binary;
 
 use crate::{
     dataset::{Dataset, demo_path},
@@ -78,6 +79,8 @@ struct Cli {
 enum Command {
     /// Serve the ledger in a web browser without opening a desktop window.
     Serve(ServeArgs),
+    /// Check for updates or install a verified OpenBeans Desktop release.
+    Update(UpdateArgs),
 }
 
 impl Cli {
@@ -135,8 +138,10 @@ impl Cli {
 
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
-    if let Some(Command::Serve(args)) = cli.command {
-        return args.run();
+    match cli.command {
+        Some(Command::Serve(args)) => return args.run(Binary::Desktop),
+        Some(Command::Update(args)) => return args.run(Binary::Desktop),
+        None => {}
     }
     let args = cli.rune_args()?;
     let path = cli.ledger_path()?;

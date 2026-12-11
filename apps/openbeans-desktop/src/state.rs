@@ -250,6 +250,7 @@ impl Beans {
 
     pub fn setup(&mut self, waker: Waker) {
         self.attachments.set_waker(waker.clone());
+        self.ledger.set_waker(waker.clone());
         if self.watch_enabled {
             match Worker::start(&self.data, waker) {
                 Ok(worker) => self.worker = Some(worker),
@@ -260,7 +261,7 @@ impl Beans {
 
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.clock = now;
-        let mut changed = false;
+        let mut changed = self.ledger.poll_update();
         while let Some(report) = self
             .worker
             .as_ref()

@@ -21,6 +21,7 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use auth::Auth;
 use http::Router;
+use openbeans_update::Binary;
 use state::LedgerState;
 
 pub use config::{ServeConfig, demo_path, generate_token};
@@ -35,18 +36,37 @@ pub struct Server {
 
 impl Server {
     /// Validate the network policy, load the ledger, and start accepting requests.
-    pub fn start(mut config: ServeConfig) -> Result<Self> {
+    pub fn start(config: ServeConfig) -> Result<Self> {
+        Self::start_with_binary(config, Binary::Cli)
+    }
+
+    /// Start serving a ledger with update advice for the given executable.
+    pub fn start_with_binary(config: ServeConfig, binary: Binary) -> Result<Self> {
+        Self::start_with_router(config, binary, |_| {})
+    }
+
+    fn start_with_router(
+        mut config: ServeConfig,
+        update_binary: Binary,
+        configure: impl FnOnce(&mut Router),
+    ) -> Result<Self> {
         let listener = config.prepare()?;
         let addr = listener.local_addr()?;
         let root = config::resolve_ledger(&config.ledger)?;
-        let router = Arc::new(Router {
+        let mut router = Router {
             ledger: LedgerState::open(root, config.read_only)?,
             auth: Auth::new(config.token.as_deref()),
             base_path: config.base_path,
             local_only: addr.ip().is_loopback()
                 && !config.allow_unauthenticated
                 && config.token.is_none(),
-        });
+            update_binary,
+            update_check: std::sync::Mutex::new(()),
+            #[cfg(test)]
+            update_source: None,
+        };
+        configure(&mut router);
+        let router = Arc::new(router);
         let http = Arc::new(
             tiny_http::Server::from_listener(listener, None).map_err(|error| anyhow!(error))?,
         );
