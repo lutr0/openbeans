@@ -13,6 +13,7 @@ const REPLACE: &str = r#"
 $ErrorActionPreference = 'Stop'
 $source = $env:OPENBEANS_STAGED_EXE
 $destination = $env:OPENBEANS_DESTINATION_EXE
+$replaced = $false
 try {
     $parent = Get-Process -Id ([int]$env:OPENBEANS_UPDATER_PID) -ErrorAction SilentlyContinue
     if ($null -ne $parent -and !$parent.WaitForExit(20000)) {
@@ -23,14 +24,28 @@ try {
 public static extern bool MoveFileEx(string source, string destination, uint flags);
 '@
     # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, without MOVEFILE_COPY_ALLOWED.
-    if (![OpenBeans.Native]::MoveFileEx($source, $destination, 9)) {
+    $code = 0
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        if ([OpenBeans.Native]::MoveFileEx($source, $destination, 9)) {
+            $replaced = $true
+            break
+        }
         $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        if ($code -ne 5 -and $code -ne 32) {
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$replaced) {
         throw "Could not replace OpenBeans (Windows error $code). Close other OpenBeans processes and try again."
     }
     Write-Output 'OpenBeans update installed.'
 } finally {
-    Remove-Item -LiteralPath $source -ErrorAction SilentlyContinue
+    if (!$replaced -and (Test-Path -LiteralPath $source)) {
+        Remove-Item -LiteralPath $source -ErrorAction SilentlyContinue
+    }
 }
+exit 0
 "#;
 
 pub(super) fn replace_after_exit(source: &Path, destination: &Path, pid: u32) -> Result<Child> {
