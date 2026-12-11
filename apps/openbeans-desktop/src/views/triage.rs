@@ -340,31 +340,27 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
         .child(ui::label("journal", 11.0, p.muted));
 
     if pending.is_empty() {
-        return col()
-            .w_full()
-            .h_full()
-            .child(top_bar)
-            .child(
-                col()
-                    .grow(1.0)
-                    .w_full()
-                    .center()
-                    .gap(10.0)
-                    .child(
-                        row()
-                            .size(44.0, 44.0)
-                            .center()
-                            .radius(12.0)
-                            .fill(p.green.alpha(0.14))
-                            .child(icon(&icons::CHECK, 22.0).color(p.green).a11y_hidden()),
-                    )
-                    .child(ui::strong("All transactions cleared", 17.0, p.ink))
-                    .child(ui::label(
-                        "There are no flagged (!) transactions waiting for review in this ledger.",
-                        13.0,
-                        p.secondary,
-                    )),
-            );
+        return col().w_full().h_full().child(top_bar).child(
+            col()
+                .grow(1.0)
+                .w_full()
+                .center()
+                .gap(10.0)
+                .child(
+                    row()
+                        .size(44.0, 44.0)
+                        .center()
+                        .radius(12.0)
+                        .fill(p.green.alpha(0.14))
+                        .child(icon(&icons::CHECK, 22.0).color(p.green).a11y_hidden()),
+                )
+                .child(ui::strong("All transactions cleared", 17.0, p.ink))
+                .child(ui::label(
+                    "There are no flagged (!) transactions waiting for review in this ledger.",
+                    13.0,
+                    p.secondary,
+                )),
+        );
     }
 
     let sel_idx = s.triage.selected_idx.min(total - 1);
@@ -375,15 +371,15 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
     let mut list_rows = col().w_full().min_w(0.0).padding(10.0).gap(4.0);
     for (idx, txn) in pending.iter().enumerate() {
         let active = idx == sel_idx;
-        let title = txn
-            .payee
-            .as_deref()
-            .filter(|t| !t.is_empty())
-            .unwrap_or(if txn.narration.is_empty() {
-                "Untitled transaction"
-            } else {
-                &txn.narration
-            });
+        let title =
+            txn.payee
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(if txn.narration.is_empty() {
+                    "Untitled transaction"
+                } else {
+                    &txn.narration
+                });
         let sub = if txn.payee.as_deref().is_some_and(|t| !t.is_empty()) {
             txn.narration.as_str()
         } else {
@@ -407,9 +403,7 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
             .on_press(move |st: &mut Beans| select_index(st, idx));
 
         if active {
-            item = item
-                .fill(p.tint)
-                .border(1.0, p.accent.alpha(0.45));
+            item = item.fill(p.tint).border(1.0, p.accent.alpha(0.45));
         } else {
             item = item
                 .fill(p.surface)
@@ -475,20 +469,15 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
     // Right detail pane
     let detail_pane = detail_view(s, p, selected, sel_idx, total);
 
-    col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(top_bar)
-        .child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .min_w(0.0)
-                .child(master_pane)
-                .child(detail_pane),
-        )
+    col().w_full().h_full().min_h(0.0).child(top_bar).child(
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .min_w(0.0)
+            .child(master_pane)
+            .child(detail_pane),
+    )
 }
 
 fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total: usize) -> El {
@@ -515,15 +504,15 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
         Err(err) => (String::new(), Some(err.to_string())),
     };
 
-    let heading = txn
-        .payee
-        .as_deref()
-        .filter(|v| !v.is_empty())
-        .unwrap_or(if txn.narration.is_empty() {
-            "Flagged Transaction"
-        } else {
-            &txn.narration
-        });
+    let heading =
+        txn.payee
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .unwrap_or(if txn.narration.is_empty() {
+                "Flagged Transaction"
+            } else {
+                &txn.narration
+            });
 
     let open_path = txn.span.file.clone();
     let open_line = txn.span.line;
@@ -551,7 +540,11 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                 .child(
                     ui::button(p, "triage-open-editor", "Open in $EDITOR", false)
                         .gap(5.0)
-                        .child(icon(&icons::EXTERNAL, 12.0).color(p.secondary).a11y_hidden())
+                        .child(
+                            icon(&icons::EXTERNAL, 12.0)
+                                .color(p.secondary)
+                                .a11y_hidden(),
+                        )
                         .on_press(move |st: &mut Beans| {
                             if let Err(err) = inspector::open_in_editor(&open_path, open_line) {
                                 st.toast(format!("Could not open editor: {err}"));
@@ -564,7 +557,12 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                 .w_full()
                 .gap(10.0)
                 .center_y()
-                .child(ui::strong(heading, 20.0, p.ink).grow(1.0).min_w(0.0).truncate())
+                .child(
+                    ui::strong(heading, 20.0, p.ink)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
                 .child(ui::mono(source_ref, 11.0, p.muted)),
         );
 
@@ -593,17 +591,23 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                 .gap(4.0)
                 .child(ui::label("Narration", 11.0, p.secondary))
                 .child(
-                    ui::field(p, "triage-narration", &s.triage.narration_edit, "Transaction narration")
-                        .label("Transaction narration")
-                        .w_full()
-                        .on_edit(|st: &mut Beans| &mut st.triage.narration_edit),
+                    ui::field(
+                        p,
+                        "triage-narration",
+                        &s.triage.narration_edit,
+                        "Transaction narration",
+                    )
+                    .label("Transaction narration")
+                    .w_full()
+                    .on_edit(|st: &mut Beans| &mut st.triage.narration_edit),
                 ),
         );
 
-        let mut postings_col = col()
-            .w_full()
-            .gap(6.0)
-            .child(ui::label("Posting Accounts", 11.0, p.secondary));
+        let mut postings_col =
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(ui::label("Posting Accounts", 11.0, p.secondary));
 
         let mut focused_posting: Option<usize> = None;
         for (edit_pos, (post_idx, edit)) in s.triage.posting_edits.iter().enumerate() {
@@ -632,14 +636,15 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                         ui::field(p, key, edit, "Account")
                             .label(format!("Posting {} account", edit_pos + 1))
                             .grow(1.0)
-                            .on_edit(move |st: &mut Beans| &mut st.triage.posting_edits[edit_pos].1),
+                            .on_edit(move |st: &mut Beans| {
+                                &mut st.triage.posting_edits[edit_pos].1
+                            }),
                     )
-                    .child(
-                        row()
-                            .w(136.0)
-                            .justify_end()
-                            .child(ui::mono(amt_str, 12.0, p.secondary)),
-                    ),
+                    .child(row().w(136.0).justify_end().child(ui::mono(
+                        amt_str,
+                        12.0,
+                        p.secondary,
+                    ))),
             );
         }
 
@@ -656,7 +661,11 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
             }
         }
         if let Some(edit_pos) = focused_posting {
-            let query = s.triage.posting_edits[edit_pos].1.text.trim().to_lowercase();
+            let query = s.triage.posting_edits[edit_pos]
+                .1
+                .text
+                .trim()
+                .to_lowercase();
             for acct in &s.triage.all_accounts {
                 if suggestions.len() >= 6 {
                     break;
@@ -693,7 +702,14 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                         .radius(4.0)
                         .fill(if is_learned { p.tint } else { p.surface2 })
                         .hover_fill(p.accent.alpha(0.22))
-                        .border(1.0, if is_learned { p.accent.alpha(0.4) } else { p.hairline })
+                        .border(
+                            1.0,
+                            if is_learned {
+                                p.accent.alpha(0.4)
+                            } else {
+                                p.hairline
+                            },
+                        )
                         .cursor(Cursor::Pointer)
                         .on_press(move |st: &mut Beans| {
                             if let Some((_, edit)) = st.triage.posting_edits.get_mut(target_pos) {
@@ -712,10 +728,8 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
 
         edit_card = edit_card.child(postings_col);
     } else {
-        edit_card = edit_card.child(
-            ui::button(p, "triage-sync-btn", "Load Editable Fields", false)
-                .on_press(sync),
-        );
+        edit_card = edit_card
+            .child(ui::button(p, "triage-sync-btn", "Load Editable Fields", false).on_press(sync));
     }
 
     // Live unified diff card
@@ -740,9 +754,7 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
         .child(diff_box(
             p,
             &diff_text,
-            preview_error
-                .as_deref()
-                .unwrap_or("No changes to preview."),
+            preview_error.as_deref().unwrap_or("No changes to preview."),
         ));
 
     // Error banner
@@ -762,7 +774,12 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
                 .fill(p.red.alpha(0.14))
                 .border(1.0, p.red.alpha(0.35))
                 .child(icon(&icons::WARNING, 14.0).color(p.red).a11y_hidden())
-                .child(ui::label(err.as_str(), 12.0, p.red).grow(1.0).min_w(0.0).wrap())
+                .child(
+                    ui::label(err.as_str(), 12.0, p.red)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                )
         });
 
     // Action bar
@@ -792,14 +809,8 @@ fn detail_view(s: &Beans, p: &Palette, txn: &Transaction, sel_idx: usize, total:
             .on_press(save_edit_and_approve),
         )
         .child(spacer())
-        .child(
-            ui::button(p, "triage-prev", "Prev", false)
-                .on_press(|st: &mut Beans| step(st, -1)),
-        )
-        .child(
-            ui::button(p, "triage-next", "Next", false)
-                .on_press(|st: &mut Beans| step(st, 1)),
-        );
+        .child(ui::button(p, "triage-prev", "Prev", false).on_press(|st: &mut Beans| step(st, -1)))
+        .child(ui::button(p, "triage-next", "Next", false).on_press(|st: &mut Beans| step(st, 1)));
 
     let detail_body = col()
         .w_full()

@@ -227,7 +227,11 @@ impl NewTransactionDraft {
                 let amount_trimmed = amount.trim();
                 let commodity_trimmed = commodity.trim();
                 let mut rhs = format!("{amount_trimmed} {commodity_trimmed}");
-                if let Some(cost) = posting.cost.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                if let Some(cost) = posting
+                    .cost
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                 {
                     if cost.starts_with('{') && cost.ends_with('}') {
                         let _ = write!(rhs, " {cost}");
@@ -365,13 +369,14 @@ pub fn preview_patch_transaction_flag(
     let header_end = block.find('\n').map_or(block.len(), |i| i + 1);
     let header_line = &block[..header_end];
 
-    let (flag_start, flag_end) = find_header_flag_range(header_line, span.line == 1).ok_or_else(
-        || WriterError::SpanMismatch {
-            path: span.file.clone(),
-            line: span.line,
-            reason: "could not locate transaction flag token on header line".to_owned(),
-        },
-    )?;
+    let (flag_start, flag_end) =
+        find_header_flag_range(header_line, span.line == 1).ok_or_else(|| {
+            WriterError::SpanMismatch {
+                path: span.file.clone(),
+                line: span.line,
+                reason: "could not locate transaction flag token on header line".to_owned(),
+            }
+        })?;
 
     let abs_start = block_start + flag_start;
     let abs_end = block_start + flag_end;
@@ -623,9 +628,7 @@ fn create_sibling_temp_path(parent: &Path, target_file: &Path) -> PathBuf {
     parent.join(format!(".{stem}.openbeans-tmp-{pid}-{nanos}-{seq}"))
 }
 
-fn load_and_verify_span(
-    span: &SourceSpan,
-) -> Result<(String, String, usize, usize), WriterError> {
+fn load_and_verify_span(span: &SourceSpan) -> Result<(String, String, usize, usize), WriterError> {
     if span.line == 0 || span.end_line < span.line {
         return Err(WriterError::SpanMismatch {
             path: span.file.clone(),
@@ -645,16 +648,17 @@ fn load_and_verify_span(
         ))
     })?;
 
-    let (start, end) = line_range_byte_offsets(&text, span.line, span.end_line).ok_or_else(
-        || WriterError::SpanMismatch {
-            path: span.file.clone(),
-            line: span.line,
-            reason: format!(
-                "lines {}..={} do not exist in file",
-                span.line, span.end_line
-            ),
-        },
-    )?;
+    let (start, end) =
+        line_range_byte_offsets(&text, span.line, span.end_line).ok_or_else(|| {
+            WriterError::SpanMismatch {
+                path: span.file.clone(),
+                line: span.line,
+                reason: format!(
+                    "lines {}..={} do not exist in file",
+                    span.line, span.end_line
+                ),
+            }
+        })?;
 
     let slice = &text[start..end];
     if !span.raw_text.is_empty() && slice != span.raw_text {
@@ -669,7 +673,11 @@ fn load_and_verify_span(
 }
 
 /// Maps 1-based inclusive `(start_line, end_line)` to exact byte offsets `[start, end)`.
-fn line_range_byte_offsets(text: &str, start_line: usize, end_line: usize) -> Option<(usize, usize)> {
+fn line_range_byte_offsets(
+    text: &str,
+    start_line: usize,
+    end_line: usize,
+) -> Option<(usize, usize)> {
     let mut line_num = 1usize;
     let mut offset = 0usize;
     let mut start_byte = None;
@@ -720,7 +728,8 @@ fn find_header_flag_range(header: &str, allow_bom: bool) -> Option<(usize, usize
         pos += 1;
     }
     let token = &header[tok_start..pos];
-    if token == "txn" || (token.chars().count() == 1 && token.chars().next().is_some_and(is_valid_flag))
+    if token == "txn"
+        || (token.chars().count() == 1 && token.chars().next().is_some_and(is_valid_flag))
     {
         Some((tok_start, pos))
     } else {
@@ -939,14 +948,25 @@ fn build_unified_diff(path: &Path, old: &str, new: &str) -> String {
 
     let old_count = ctx_after_end_old - ctx_before_start;
     let new_count = ctx_after_end_new - ctx_before_start;
-    let old_start = if old_count == 0 { 0 } else { ctx_before_start + 1 };
-    let new_start = if new_count == 0 { 0 } else { ctx_before_start + 1 };
+    let old_start = if old_count == 0 {
+        0
+    } else {
+        ctx_before_start + 1
+    };
+    let new_start = if new_count == 0 {
+        0
+    } else {
+        ctx_before_start + 1
+    };
 
     let display_path = file_label(path);
     let mut diff = String::new();
     let _ = writeln!(diff, "--- a/{display_path}");
     let _ = writeln!(diff, "+++ b/{display_path}");
-    let _ = writeln!(diff, "@@ -{old_start},{old_count} +{new_start},{new_count} @@");
+    let _ = writeln!(
+        diff,
+        "@@ -{old_start},{old_count} +{new_start},{new_count} @@"
+    );
 
     for line in &old_lines[ctx_before_start..prefix] {
         let _ = writeln!(diff, " {line}");

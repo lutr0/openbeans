@@ -24,6 +24,16 @@ OpenBeans never asks you to migrate away from plain-text `.beancount` files or G
 - **All-History Omnibox (`Ctrl+K` / `Cmd+K`):** Always searches across the entire ledger regardless of the active time window. Supports text (`Trader`), exact amounts (`64.80`), comparisons (`>500`), ranges (`100..500`), accounts, payees, tags, saved queries, and workspace commands.
 - **Saved Views:** Pin your current Journal filters using **`+ Pin view`** so one-click filters live permanently in the left sidebar.
 
+### Browser server
+
+Build just the headless binary with `cargo build --release -p openbeans-cli`. Use `./target/release/openbeans serve --demo` or `./target/release/openbeans serve ./main.beancount`, then open <http://127.0.0.1:8787/>. `--file` is equivalent to the positional path. The desktop binary also accepts `serve`. Both serve the same responsive UI with the eight workspaces and Espresso Dark / Archival Paper Light themes.
+
+- **Network access:** Loopback is the default. A LAN bind such as `--bind 0.0.0.0:8787 --token YOUR_SECRET` requires a token unless you explicitly pass `--allow-unauthenticated`. That override makes all data, including attachments, available to anyone who can reach the server.
+- **Credentials:** Pass `--token-file PATH`, set `OPENBEANS_TOKEN`, or use `--generate-token` to print a random token once on startup. Sign in with the token in your browser; API clients send `Authorization: Bearer <token>`. Keep the printed token or token file private.
+- **HTTPS:** Put a reverse proxy on the same host using the [Caddy example](../README.md#4-serve-the-same-ledger-in-a-browser). Preserve the browser's `Host` and have the proxy set `X-Forwarded-Proto`. For a subpath such as `/books/`, pass `--base-path /books` and forward the prefix unchanged. No overlay network is required.
+- **Read-only:** `--read-only` keeps browsing, attachments, queries, and CSV export available, but disables Quick-Add, approvals, import, and manual cache rebuild. The watcher still indexes external edits. Use `--no-watch` to stop polling the files; successful browser edits still refresh the index.
+- **Bounded data:** Journal and report APIs accept `limit` and `offset` where paginated. BQL's **Export CSV page** downloads the displayed result page. Amounts are exact strings, and source and attachment paths shown in the browser do not expose machine-local home directories.
+
 ---
 
 ## 3. Safe In-App Editing (`Ctrl+N`, Triage, Import)

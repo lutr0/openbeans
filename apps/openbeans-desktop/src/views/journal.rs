@@ -8,7 +8,9 @@ use openbeans_store::{
     AccountJournalTimeline, AccountTimelineItem, AccountTimelineTxn, BalanceCheckpoint, Balances,
     JournalDisplayRow, JournalFilter, Store,
 };
-use rune::{Color, Cursor, El, GrowthSpec, Key, KeyEvent, Mods, TextEdit, Tx, col, el, row, spacer};
+use rune::{
+    Color, Cursor, El, GrowthSpec, Key, KeyEvent, Mods, TextEdit, Tx, col, el, row, spacer,
+};
 
 use crate::charts::{
     account_flow_bars, account_sparkline, fmt_money, fmt_money_signed, fmt_money_value,
@@ -694,11 +696,7 @@ fn toolbar(
                 .fill(p.surface2),
         );
     if timeline_mode {
-        actions = actions.child(badge(
-            "Chronological · Running Balance",
-            p.accent,
-            p.tint,
-        ));
+        actions = actions.child(badge("Chronological · Running Balance", p.accent, p.tint));
     }
     if s.period != Period::All || filter.date_from.is_some() || filter.date_to.is_some() {
         actions = actions.child(
@@ -940,12 +938,11 @@ fn table_header(p: &Palette, cols: Columns) -> El {
                 .child(strong("Amount", 11.0, p.secondary)),
         );
     if let Some(run_w) = cols.running {
-        hdr = hdr.child(
-            row()
-                .justify_end()
-                .w(run_w)
-                .child(strong("Running Balance", 11.0, p.accent)),
-        );
+        hdr = hdr.child(row().justify_end().w(run_w).child(strong(
+            "Running Balance",
+            11.0,
+            p.accent,
+        )));
     }
     hdr
 }
@@ -1093,16 +1090,15 @@ fn format_balances_compact(bal: &Balances, currency: &str) -> String {
     if bal.unpriced_commodities == 0 {
         fmt_money(bal.value, currency)
     } else {
-        format!("{} (+{} unpriced)", fmt_money(bal.value, currency), bal.unpriced_commodities)
+        format!(
+            "{} (+{} unpriced)",
+            fmt_money(bal.value, currency),
+            bal.unpriced_commodities
+        )
     }
 }
 
-fn account_mini_dashboard(
-    s: &Beans,
-    p: &Palette,
-    tl: &AccountJournalTimeline,
-    width: f32,
-) -> El {
+fn account_mini_dashboard(s: &Beans, p: &Palette, tl: &AccountJournalTimeline, width: f32) -> El {
     let collapsed = s.journal.mini_dashboard_collapsed;
     let ccy = &tl.operating_currency;
     let mut pass_count = 0usize;
@@ -1153,7 +1149,11 @@ fn account_mini_dashboard(
         button(
             p,
             "journal-toggle-mini-dash",
-            if collapsed { "Show summary" } else { "Hide summary" },
+            if collapsed {
+                "Show summary"
+            } else {
+                "Hide summary"
+            },
             false,
         )
         .h(24.0)
@@ -1223,9 +1223,18 @@ fn account_mini_dashboard(
                 .w_full()
                 .justify_between()
                 .child(mono("BALANCE SPARKLINE", 9.5, p.muted))
-                .child(mono(format!("{} pts", tl.summary.sparkline.len()), 9.5, p.secondary)),
+                .child(mono(
+                    format!("{} pts", tl.summary.sparkline.len()),
+                    9.5,
+                    p.secondary,
+                )),
         )
-        .child(account_sparkline(&tl.summary.sparkline, p, chart_w - 16.0, 48.0));
+        .child(account_sparkline(
+            &tl.summary.sparkline,
+            p,
+            chart_w - 16.0,
+            48.0,
+        ));
 
     let flow_box = col()
         .grow(1.0)
@@ -1260,7 +1269,14 @@ fn account_mini_dashboard(
         .gap(8.0)
         .child(header)
         .child(kpis)
-        .child(row().w_full().min_w(0.0).gap(10.0).child(spark_box).child(flow_box))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(10.0)
+                .child(spark_box)
+                .child(flow_box),
+        )
 }
 
 fn timeline_txn_row(
@@ -1307,7 +1323,11 @@ fn timeline_txn_row(
             p.secondary
         };
         (
-            format!("{} {}", fmt_money_value(amt.number, &amt.commodity), amt.commodity),
+            format!(
+                "{} {}",
+                fmt_money_value(amt.number, &amt.commodity),
+                amt.commodity
+            ),
             tint,
         )
     } else {
@@ -1451,12 +1471,11 @@ fn balance_checkpoint_row(p: &Palette, cols: Columns, cp: &BalanceCheckpoint) ->
         .fill(row_bg)
         .border_sides([0.0, 0.0, 1.0, 3.0], left_bar.alpha(0.65))
         .child(mono(cp.date.to_string(), 11.0, status_fg).w(cols.date))
-        .child(
-            row()
-                .w(cols.flag)
-                .center_y()
-                .child(badge(status_label, status_fg, status_fg.alpha(0.18))),
-        )
+        .child(row().w(cols.flag).center_y().child(badge(
+            status_label,
+            status_fg,
+            status_fg.alpha(0.18),
+        )))
         .child(
             col()
                 .grow(1.0)

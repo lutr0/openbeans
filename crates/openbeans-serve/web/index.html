@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenBeans</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cellipse fill='%23E08B4F' cx='12' cy='12' rx='7' ry='10' transform='rotate(35 12 12)'/%3E%3Cpath fill='none' stroke='%230E1013' stroke-width='1.5' d='M17 4c-8 3-1 12-10 16'/%3E%3C/svg%3E">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app-shell" class="ob-shell">
+    <aside id="rail" class="ob-rail" aria-label="Primary navigation"></aside>
+
+    <div class="ob-main-col">
+      <header id="topbar" class="ob-topbar"></header>
+      <div class="ob-body-row">
+        <main id="workspace" class="ob-workspace" tabindex="-1"></main>
+        <aside id="inspector" class="ob-inspector" aria-label="Transaction Inspector" hidden></aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="auth-gate" class="ob-auth-gate" hidden></div>
+
+  <dialog id="mobile-nav-dialog" class="ob-dialog ob-dialog--drawer" closedby="any" aria-labelledby="mobile-nav-title">
+    <div class="ob-drawer-header">
+      <h1 id="mobile-nav-title" class="ob-drawer-title">OpenBeans</h1>
+      <button type="button" class="ob-icon-btn" data-close-dialog="mobile-nav-dialog" aria-label="Close navigation"></button>
+    </div>
+    <div id="mobile-nav-body" class="ob-drawer-body"></div>
+  </dialog>
+
+  <dialog id="omnibox-dialog" class="ob-dialog ob-dialog--omnibox" closedby="any" aria-labelledby="omnibox-title">
+    <h1 id="omnibox-title" class="sr-only">Search ledger</h1>
+    <div id="omnibox-root"></div>
+  </dialog>
+
+  <dialog id="quick-add-dialog" class="ob-dialog ob-dialog--wide" closedby="closerequest" aria-labelledby="quick-add-title">
+    <div id="quick-add-root"></div>
+  </dialog>
+
+  <dialog id="lightbox-dialog" class="ob-dialog ob-dialog--lightbox" closedby="any" aria-labelledby="lightbox-title">
+    <div class="ob-lightbox-head">
+      <h1 id="lightbox-title" class="ob-lightbox-title">Attachment</h1>
+      <button type="button" class="ob-icon-btn" data-close-dialog="lightbox-dialog" aria-label="Close preview"></button>
+    </div>
+    <div id="lightbox-body" class="ob-lightbox-body"></div>
+  </dialog>
+
+  <div id="toast-region" class="ob-toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

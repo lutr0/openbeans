@@ -41,7 +41,11 @@ impl Dataset {
         let root =
             std::path::absolute(path).with_context(|| format!("Resolve {}", display_path(path)))?;
         let meta = fs::metadata(&root).with_context(|| format!("Read {}", display_path(&root)))?;
-        ensure!(meta.is_file(), "{} is not a ledger file", display_path(&root));
+        ensure!(
+            meta.is_file(),
+            "{} is not a ledger file",
+            display_path(&root)
+        );
         let cached = LedgerStore::open_or_build_cached(&root, None)
             .with_context(|| format!("Open or build cached index for {}", display_path(&root)))?;
         Self::from_cached_load(root, cached)
@@ -51,7 +55,11 @@ impl Dataset {
         let root =
             std::path::absolute(path).with_context(|| format!("Resolve {}", display_path(path)))?;
         let meta = fs::metadata(&root).with_context(|| format!("Read {}", display_path(&root)))?;
-        ensure!(meta.is_file(), "{} is not a ledger file", display_path(&root));
+        ensure!(
+            meta.is_file(),
+            "{} is not a ledger file",
+            display_path(&root)
+        );
         let cached = LedgerStore::rebuild_cache(&root, None)
             .with_context(|| format!("Rebuild cached index for {}", display_path(&root)))?;
         Self::from_cached_load(root, cached)
@@ -183,7 +191,11 @@ impl BookSource {
         let root =
             std::path::absolute(path).with_context(|| format!("Resolve {}", display_path(path)))?;
         let meta = fs::metadata(&root).with_context(|| format!("Read {}", display_path(&root)))?;
-        ensure!(meta.is_file(), "{} is not a ledger file", display_path(&root));
+        ensure!(
+            meta.is_file(),
+            "{} is not a ledger file",
+            display_path(&root)
+        );
         let mut ledger = parse(&root);
         if ledger.manifest.is_empty() {
             return Err(anyhow!(
@@ -489,7 +501,9 @@ impl Worker {
     }
 
     pub fn rebuild(&self, ticket: u64, root: PathBuf) -> bool {
-        self.requests.send(Request::Rebuild { ticket, root }).is_ok()
+        self.requests
+            .send(Request::Rebuild { ticket, root })
+            .is_ok()
     }
 
     pub fn adopt(&self, data: &Dataset, old: Dataset) {

@@ -164,8 +164,16 @@ fn writer_atomic_append_and_hash_conflict_refusal() {
     let preview = preview_append_transaction(&ledger_path, &draft).unwrap();
     assert_eq!(preview.expected_sha256, sha256_hex(initial.as_bytes()));
     assert_eq!(preview.target_file, ledger_path);
-    assert!(preview.unified_diff.starts_with("--- a/main.beancount\n+++ b/main.beancount\n"));
-    assert!(preview.unified_diff.contains("+2026-03-10 ! \"Whole Foods Market\" \"Lunch\""));
+    assert!(
+        preview
+            .unified_diff
+            .starts_with("--- a/main.beancount\n+++ b/main.beancount\n")
+    );
+    assert!(
+        preview
+            .unified_diff
+            .contains("+2026-03-10 ! \"Whole Foods Market\" \"Lunch\"")
+    );
 
     // Simulate external editor changing a single byte before commit.
     let external_edit = format!("{initial}; external note\n");
@@ -179,14 +187,22 @@ fn writer_atomic_append_and_hash_conflict_refusal() {
     // Re-preview against fresh file and commit cleanly.
     let fresh_preview = preview_append_transaction(&ledger_path, &draft).unwrap();
     let receipt = commit_preview(&fresh_preview).unwrap();
-    assert_eq!(receipt.previous_sha256, sha256_hex(external_edit.as_bytes()));
+    assert_eq!(
+        receipt.previous_sha256,
+        sha256_hex(external_edit.as_bytes())
+    );
     assert_eq!(
         receipt.new_sha256,
         sha256_hex(fs::read(&ledger_path).unwrap().as_slice())
     );
 
     let loaded = load(&ledger_path);
-    assert!(loaded.diagnostics.iter().all(|d| d.severity != Severity::Error));
+    assert!(
+        loaded
+            .diagnostics
+            .iter()
+            .all(|d| d.severity != Severity::Error)
+    );
     assert_eq!(loaded.transactions().count(), 1);
     let txn = loaded.transactions().next().unwrap();
     assert_eq!(txn.flag, '!');
@@ -300,7 +316,10 @@ fn writer_commit_refuses_syntax_corrupted_preview() {
 #[test]
 fn import_exact_decimal_parsing_handles_us_and_international_formats() {
     assert_eq!(parse_statement_decimal("1'234.50").unwrap(), d("1234.50"));
-    assert_eq!(parse_statement_decimal("-12'345.67").unwrap(), d("-12345.67"));
+    assert_eq!(
+        parse_statement_decimal("-12'345.67").unwrap(),
+        d("-12345.67")
+    );
     assert_eq!(
         parse_statement_decimal("1\u{2019}234.50").unwrap(),
         d("1234.50")
@@ -309,7 +328,10 @@ fn import_exact_decimal_parsing_handles_us_and_international_formats() {
     assert_eq!(parse_statement_decimal("42,50").unwrap(), d("42.50"));
     assert_eq!(parse_statement_decimal("1,234.50").unwrap(), d("1234.50"));
     assert_eq!(parse_statement_decimal("(89.95)").unwrap(), d("-89.95"));
-    assert_eq!(parse_statement_decimal("1 234 567.89").unwrap(), d("1234567.89"));
+    assert_eq!(
+        parse_statement_decimal("1 234 567.89").unwrap(),
+        d("1234567.89")
+    );
 }
 
 #[test]
@@ -400,7 +422,10 @@ fn import_camt053_xml_parses_entries_and_ties_balances() {
     );
 
     assert_eq!(parsed.entries[1].amount.number, d("5000.00"));
-    assert_eq!(parsed.entries[1].payee.as_deref(), Some("Example Systems Inc."));
+    assert_eq!(
+        parsed.entries[1].payee.as_deref(),
+        Some("Example Systems Inc.")
+    );
     assert_eq!(
         parsed.entries[1].reference.as_deref(),
         Some("PAYROLL-2026-03-25")
@@ -443,7 +468,10 @@ fn import_mt940_parses_entries_and_verifies_balance() {
     assert_eq!(parsed.entries[0].amount.number, d("-48.50"));
     assert_eq!(parsed.entries[0].payee.as_deref(), Some("Amtrak"));
     assert_eq!(parsed.entries[0].narration, "Amtrak ticket Boston-New York");
-    assert_eq!(parsed.entries[0].account_servicer_ref.as_deref(), Some("BANKREF1"));
+    assert_eq!(
+        parsed.entries[0].account_servicer_ref.as_deref(),
+        Some("BANKREF1")
+    );
 
     assert_eq!(parsed.entries[1].amount.number, d("150.00"));
     assert_eq!(parsed.entries[1].narration, "Refund from REI Order 8821");
@@ -463,7 +491,11 @@ fn import_csv_generic_compatibility_and_international_profiles() {
     assert_eq!(wallet.entries[0].amount.number, d("-12.90"));
     assert_eq!(wallet.entries[0].narration, "Spotify - Monthly Plan");
     assert_eq!(
-        wallet.entries[0].original_amount.as_ref().unwrap().commodity,
+        wallet.entries[0]
+            .original_amount
+            .as_ref()
+            .unwrap()
+            .commodity,
         "EUR"
     );
     assert_eq!(wallet.entries[1].amount.number, d("-1250.00"));
@@ -495,7 +527,10 @@ fn import_csv_generic_compatibility_and_international_profiles() {
     );
     let bank = parse_statement(Path::new("bank.csv"), bank_csv.as_bytes()).unwrap();
     assert_eq!(bank.format, StatementFormat::CsvGeneric);
-    assert_eq!(bank.account_iban_or_id.as_deref(), Some("GB00TEST00000000000000"));
+    assert_eq!(
+        bank.account_iban_or_id.as_deref(),
+        Some("GB00TEST00000000000000")
+    );
     assert_eq!(bank.balance_tied, Some(true));
     assert_eq!(bank.entries.len(), 1);
     assert_eq!(bank.entries[0].amount.number, d("-1349.75"));
@@ -635,7 +670,10 @@ fn import_fidelity_uses_net_cash_and_keeps_optional_settlement_date() {
     assert_eq!(parsed.entries[0].value_date, Some(day("2026-03-05")));
     assert_eq!(parsed.entries[0].amount.number, d("-1251.30"));
     assert_eq!(parsed.entries[0].amount.commodity, "USD");
-    assert!(parsed.entries[0].fee.is_none(), "net cash already includes the fee");
+    assert!(
+        parsed.entries[0].fee.is_none(),
+        "net cash already includes the fee"
+    );
     assert_eq!(parsed.entries[1].amount.number, d("20.01"));
     assert!(parsed.entries[1].value_date.is_none());
 }
@@ -794,7 +832,10 @@ priority = 10
             counterpart_account: "Assets:US:Ally:HighYieldSavings".to_owned()
         }
     );
-    assert_eq!(staged.rows[5].suggested_account, "Assets:US:Ally:HighYieldSavings");
+    assert_eq!(
+        staged.rows[5].suggested_account,
+        "Assets:US:Ally:HighYieldSavings"
+    );
 
     // End-to-end: convert selected rows to drafts -> preview_append_batch -> commit -> reload
     let drafts = staged.to_drafts();
@@ -938,7 +979,10 @@ fn attachments_resolve_valid_missing_and_block_traversal_and_escaping_symlinks()
 
         let safe_ref = find("receipts/safe-alias.jpg");
         assert_eq!(safe_ref.status, AttachmentStatus::Found);
-        assert_eq!(safe_ref.resolved_path, fs::canonicalize(&valid_img).unwrap());
+        assert_eq!(
+            safe_ref.resolved_path,
+            fs::canonicalize(&valid_img).unwrap()
+        );
 
         let broken_ref = find("receipts/broken-escape.pdf");
         assert_eq!(broken_ref.status, AttachmentStatus::BlockedOutsideRoot);

@@ -141,12 +141,7 @@ const OTHER_INCOME: [(&str, &str, &str, i64); 15] = [
         "Quarterly dividend distribution",
         13_775,
     ),
-    (
-        "Income:US:Interest",
-        "Ally",
-        "Savings interest",
-        4_850,
-    ),
+    ("Income:US:Interest", "Ally", "Savings interest", 4_850),
     (
         "Income:US:Fund-Distributions",
         "Vanguard",
@@ -171,12 +166,7 @@ const OTHER_INCOME: [(&str, &str, &str, i64); 15] = [
         "Dental insurance reimbursement",
         17_290,
     ),
-    (
-        CASHBACK,
-        "American Express",
-        "Card cashback credit",
-        7_440,
-    ),
+    (CASHBACK, "American Express", "Card cashback credit", 7_440),
     (
         "Income:US:Household:Resale",
         "Local Marketplace",
@@ -1355,8 +1345,11 @@ impl Journal {
                 self.emit(
                     out,
                     day,
-                    Txn::new("Trader Joe's", "Pantry and household supplies, split receipt")
-                        .tagged(&["groceries"]),
+                    Txn::new(
+                        "Trader Joe's",
+                        "Pantry and household supplies, split receipt",
+                    )
+                    .tagged(&["groceries"]),
                     &[
                         Leg::usd("Expenses:Food:Groceries:Pantry", amount),
                         Leg::usd("Expenses:Housing:Household:Cleaning", 1_270),
@@ -1379,8 +1372,7 @@ impl Journal {
                 self.emit(
                     out,
                     day,
-                    Txn::new("Maple Software", "Monthly paycheck")
-                        .tagged(&["salary", "recurring"]),
+                    Txn::new("Maple Software", "Monthly paycheck").tagged(&["salary", "recurring"]),
                     &[
                         Leg::usd(CHASE, 836_000 + raise),
                         Leg::usd(FEDERAL_TAX, 144_000 + raise / 4),

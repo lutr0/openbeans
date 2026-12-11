@@ -258,9 +258,10 @@ fn format_decimal_min2(value: Decimal) -> String {
 /// Automatically detects the statement format from file bytes and path hint.
 pub fn detect_statement_format(path: &Path, bytes: &[u8]) -> Result<StatementFormat, ImportError> {
     let unsupported = || {
-        let name = path
-            .file_name()
-            .map_or_else(|| "statement".to_owned(), |name| name.to_string_lossy().into_owned());
+        let name = path.file_name().map_or_else(
+            || "statement".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         ImportError::UnsupportedFormat(name)
     };
     let text = decode_text(bytes);
@@ -537,7 +538,8 @@ fn parse_camt053(bytes: &[u8]) -> Result<ParsedStatement, ImportError> {
                     };
 
                     // Statement account metadata
-                    if cur_bal.is_none() && cur_ntry.is_none() && stack.iter().any(|s| s == "Acct") {
+                    if cur_bal.is_none() && cur_ntry.is_none() && stack.iter().any(|s| s == "Acct")
+                    {
                         if (name == "IBAN" || (name == "Id" && parent == Some("Othr")))
                             && account_id.is_none()
                         {
@@ -758,8 +760,8 @@ fn finalize_camt_entry(
     };
 
     // If batch entry with multiple TxDtls each having an individual Amt, emit each.
-    let split_batch = ntry.tx_details.len() > 1
-        && ntry.tx_details.iter().all(|tx| tx.amount.is_some());
+    let split_batch =
+        ntry.tx_details.len() > 1 && ntry.tx_details.iter().all(|tx| tx.amount.is_some());
 
     if split_batch {
         for tx in ntry.tx_details {
@@ -776,7 +778,9 @@ fn finalize_camt_entry(
                 amt,
                 ind,
                 ntry.ntry_ref.clone(),
-                tx.acct_svcr_ref.clone().or_else(|| ntry.acct_svcr_ref.clone()),
+                tx.acct_svcr_ref
+                    .clone()
+                    .or_else(|| ntry.acct_svcr_ref.clone()),
                 ntry.addtl_ntry_inf.as_deref(),
                 Some(&tx),
             ));
@@ -982,7 +986,9 @@ fn split_mt940_tag(line: &str) -> Option<(&str, &str)> {
 fn parse_mt940_balance(val: &str) -> Result<StatementBalance, ImportError> {
     let s = val.trim();
     if s.len() < 11 {
-        return Err(ImportError::Mt940(format!("balance field too short: {s:?}")));
+        return Err(ImportError::Mt940(format!(
+            "balance field too short: {s:?}"
+        )));
     }
     let sign_ch = s.as_bytes()[0] as char;
     let date = parse_yymmdd(&s[1..7])?;
@@ -1012,7 +1018,9 @@ fn parse_mt940_line61(val: &str, ccy: &str) -> Result<StatementEntry, ImportErro
     let supplementary: Vec<&str> = lines.map(str::trim).filter(|l| !l.is_empty()).collect();
 
     if first.len() < 10 {
-        return Err(ImportError::Mt940(format!(":61: line too short: {first:?}")));
+        return Err(ImportError::Mt940(format!(
+            ":61: line too short: {first:?}"
+        )));
     }
     let value_date = parse_yymmdd(&first[0..6])?;
     let mut pos = 6usize;
@@ -1060,9 +1068,7 @@ fn parse_mt940_line61(val: &str, ccy: &str) -> Result<StatementEntry, ImportErro
     };
 
     // Optional single-letter funds code (if followed by a digit)
-    if pos + 1 < bytes.len()
-        && bytes[pos].is_ascii_alphabetic()
-        && bytes[pos + 1].is_ascii_digit()
+    if pos + 1 < bytes.len() && bytes[pos].is_ascii_alphabetic() && bytes[pos + 1].is_ascii_digit()
     {
         pos += 1;
     }
@@ -1087,10 +1093,7 @@ fn parse_mt940_line61(val: &str, ccy: &str) -> Result<StatementEntry, ImportErro
 
     let ref_part = first[pos..].trim();
     let (cust_ref, bank_ref) = match ref_part.split_once("//") {
-        Some((c, b)) => (
-            non_empty_not_nonref(c),
-            non_empty_not_nonref(b),
-        ),
+        Some((c, b)) => (non_empty_not_nonref(c), non_empty_not_nonref(b)),
         None => (non_empty_not_nonref(ref_part), None),
     };
 
@@ -1331,7 +1334,11 @@ fn detect_csv_profile(path: &Path, text: &str) -> Option<StatementFormat> {
 }
 
 fn us_csv_profile(headers: &[String], allow_short_amex: bool) -> Option<StatementFormat> {
-    let has_all = |names: &[&str]| names.iter().all(|name| col_index(headers, &[*name]).is_some());
+    let has_all = |names: &[&str]| {
+        names
+            .iter()
+            .all(|name| col_index(headers, &[*name]).is_some())
+    };
     if has_all(&["amount", "description"])
         && (has_all(&["details", "posting date", "balance"])
             || has_all(&["transaction date", "post date", "type"]))
@@ -1339,15 +1346,27 @@ fn us_csv_profile(headers: &[String], allow_short_amex: bool) -> Option<Statemen
         Some(StatementFormat::CsvChase)
     } else if has_all(&["date", "description", "amount"])
         && (allow_short_amex
-            || col_index(headers, &["card member", "extended details", "appears on your statement as"])
-                .is_some())
+            || col_index(
+                headers,
+                &[
+                    "card member",
+                    "extended details",
+                    "appears on your statement as",
+                ],
+            )
+            .is_some())
     {
         Some(StatementFormat::CsvAmex)
     } else if has_all(&["run date", "action", "symbol"])
         && col_index(headers, &["amount ($)", "amount"]).is_some()
     {
         Some(StatementFormat::CsvFidelity)
-    } else if has_all(&["account number", "trade date", "transaction type", "net amount"]) {
+    } else if has_all(&[
+        "account number",
+        "trade date",
+        "transaction type",
+        "net amount",
+    ]) {
         Some(StatementFormat::CsvVanguard)
     } else {
         None
@@ -1357,7 +1376,12 @@ fn us_csv_profile(headers: &[String], allow_short_amex: bool) -> Option<Statemen
 fn is_split_statement_header(headers: &[String]) -> bool {
     col_index(
         headers,
-        &["trade date", "booking date", "buchungsdatum", "abschlussdatum"],
+        &[
+            "trade date",
+            "booking date",
+            "buchungsdatum",
+            "abschlussdatum",
+        ],
     )
     .is_some()
         && headers.iter().any(|h| is_debit_col_name(h))
@@ -1442,7 +1466,10 @@ fn parse_csv_us(format: StatementFormat, bytes: &[u8]) -> Result<ParsedStatement
     };
     let i_category = column(&["category", "action", "transaction type", "type"]);
     let i_reference = column(&["reference", "transaction id"]);
-    let brokerage = matches!(format, StatementFormat::CsvFidelity | StatementFormat::CsvVanguard);
+    let brokerage = matches!(
+        format,
+        StatementFormat::CsvFidelity | StatementFormat::CsvVanguard
+    );
 
     let mut entries = Vec::new();
     let mut warnings = Vec::new();
@@ -1517,9 +1544,8 @@ fn parse_csv_us(format: StatementFormat, bytes: &[u8]) -> Result<ParsedStatement
     }
     if multiple_accounts {
         account_id = None;
-        warnings.push(
-            "statement contains multiple accounts; review rows before importing".to_owned(),
-        );
+        warnings
+            .push("statement contains multiple accounts; review rows before importing".to_owned());
     }
     Ok(ParsedStatement {
         format,
@@ -1549,7 +1575,9 @@ fn join_description(description: &str, detail: &str) -> String {
     match (description, detail) {
         ("", "") => "Imported transaction".to_owned(),
         ("", detail) => detail.to_owned(),
-        (description, detail) if detail.is_empty() || detail == description => description.to_owned(),
+        (description, detail) if detail.is_empty() || detail == description => {
+            description.to_owned()
+        }
         (description, detail) => format!("{description} - {detail}"),
     }
 }
@@ -1573,7 +1601,9 @@ fn parse_csv_split_statement(text: &str) -> Result<ParsedStatement, ImportError>
     let mut until_date: Option<NaiveDate> = None;
     let delimiter = loop {
         if table.is_empty() {
-            return Err(ImportError::Csv("could not locate transaction header row".to_owned()));
+            return Err(ImportError::Csv(
+                "could not locate transaction header row".to_owned(),
+            ));
         }
         let (line, rest) = table.split_once('\n').unwrap_or((table, ""));
         let trimmed = line.trim();
@@ -1586,7 +1616,11 @@ fn parse_csv_split_statement(text: &str) -> Result<ParsedStatement, ImportError>
 
         // Read account and balance metadata above the transaction table.
         if let Some((k, v)) = trimmed.split_once(char::from(d)) {
-            let key = k.trim().trim_matches('"').trim_end_matches(':').to_ascii_lowercase();
+            let key = k
+                .trim()
+                .trim_matches('"')
+                .trim_end_matches(':')
+                .to_ascii_lowercase();
             let val = v.trim().trim_matches('"').trim();
             if val.is_empty() {
                 continue;
@@ -1627,17 +1661,33 @@ fn parse_csv_split_statement(text: &str) -> Result<ParsedStatement, ImportError>
 
     let i_book = col_index(
         &headers,
-        &["booking date", "buchungsdatum", "trade date", "abschlussdatum"],
+        &[
+            "booking date",
+            "buchungsdatum",
+            "trade date",
+            "abschlussdatum",
+        ],
     )
     .ok_or_else(|| ImportError::Csv("missing booking/trade date column".to_owned()))?;
     let i_valuta = col_index(&headers, &["value date", "valutadatum"]);
     let i_ccy = col_index(&headers, &["currency", "währung", "waehrung"]);
     let i_debit = headers.iter().position(|h| is_debit_col_name(h));
     let i_credit = headers.iter().position(|h| is_credit_col_name(h));
-    let i_d1 = col_index(&headers, &["description1", "beschreibung1", "description", "beschreibung"]);
+    let i_d1 = col_index(
+        &headers,
+        &[
+            "description1",
+            "beschreibung1",
+            "description",
+            "beschreibung",
+        ],
+    );
     let i_d2 = col_index(&headers, &["description2", "beschreibung2"]);
     let i_d3 = col_index(&headers, &["description3", "beschreibung3"]);
-    let i_ref = col_index(&headers, &["transaction no.", "transaktions-nr.", "reference"]);
+    let i_ref = col_index(
+        &headers,
+        &["transaction no.", "transaktions-nr.", "reference"],
+    );
 
     let mut entries = Vec::new();
     let mut warnings = Vec::new();
@@ -1782,8 +1832,7 @@ fn parse_csv_revolut(bytes: &[u8]) -> Result<ParsedStatement, ImportError> {
             continue;
         }
         let booking_date = parse_flexible_date(date_raw)?;
-        let value_date = non_empty(started_raw)
-            .and_then(|s| parse_flexible_date(&s).ok());
+        let value_date = non_empty(started_raw).and_then(|s| parse_flexible_date(&s).ok());
         let amount_num = parse_statement_decimal(get_field(&rec, Some(i_amount)))?;
         let ccy = non_empty(get_field(&rec, i_ccy))
             .map(|s| s.to_ascii_uppercase())
@@ -1933,7 +1982,9 @@ fn parse_csv_ibkr_activity(text: &str) -> Result<ParsedStatement, ImportError> {
         };
 
         let ccy_raw = get(&["currency", "currencyprimary"]);
-        if ccy_raw.eq_ignore_ascii_case("total") || ccy_raw.to_ascii_lowercase().starts_with("total") {
+        if ccy_raw.eq_ignore_ascii_case("total")
+            || ccy_raw.to_ascii_lowercase().starts_with("total")
+        {
             continue;
         }
         let date_raw = get(&["settle date", "date", "date/time", "reportdate"]);
@@ -1997,8 +2048,11 @@ fn parse_csv_ibkr_flex(text: &str) -> Result<ParsedStatement, ImportError> {
         .map(|h| h.trim().to_ascii_lowercase())
         .collect();
 
-    let i_date = col_index(&headers, &["date/time", "settledate", "reportdate", "datetime", "date"])
-        .ok_or_else(|| ImportError::Csv("IBKR Flex CSV missing date column".to_owned()))?;
+    let i_date = col_index(
+        &headers,
+        &["date/time", "settledate", "reportdate", "datetime", "date"],
+    )
+    .ok_or_else(|| ImportError::Csv("IBKR Flex CSV missing date column".to_owned()))?;
     let i_amount = col_index(&headers, &["amount"])
         .ok_or_else(|| ImportError::Csv("IBKR Flex CSV missing Amount column".to_owned()))?;
     let i_ccy = col_index(&headers, &["currencyprimary", "currency"]);
@@ -2101,12 +2155,27 @@ fn parse_csv_generic(bytes: &[u8]) -> Result<ParsedStatement, ImportError> {
         .ok_or_else(|| ImportError::Csv("Generic CSV missing Date column".to_owned()))?;
     let i_valuta = col_index(
         &headers,
-        &["value date", "valuta", "valutadatum", "valuta date", "valutadate", "booking date"],
+        &[
+            "value date",
+            "valuta",
+            "valutadatum",
+            "valuta date",
+            "valutadate",
+            "booking date",
+        ],
     )
     .filter(|&idx| idx != i_date);
     let i_payee = col_index(
         &headers,
-        &["payee", "merchant", "counterparty", "name", "recipient", "händler", "haendler"],
+        &[
+            "payee",
+            "merchant",
+            "counterparty",
+            "name",
+            "recipient",
+            "händler",
+            "haendler",
+        ],
     );
     let i_desc = col_index(
         &headers,
@@ -2124,13 +2193,22 @@ fn parse_csv_generic(bytes: &[u8]) -> Result<ParsedStatement, ImportError> {
     let i_debit = headers.iter().position(|h| is_debit_col_name(h));
     let i_credit = headers.iter().position(|h| is_credit_col_name(h));
     let i_ccy = col_index(&headers, &["currency", "ccy", "währung", "waehrung"]);
-    let i_ref = col_index(&headers, &["reference", "ref", "id", "transaction id", "transactionid"]);
-    let i_orig_amount = col_index(&headers, &["original amount", "originalamount", "originalbetrag"]);
+    let i_ref = col_index(
+        &headers,
+        &["reference", "ref", "id", "transaction id", "transactionid"],
+    );
+    let i_orig_amount = col_index(
+        &headers,
+        &["original amount", "originalamount", "originalbetrag"],
+    );
     let i_orig_currency = col_index(
         &headers,
         &["original currency", "originalcurrency", "originalwährung"],
     );
-    let i_category = col_index(&headers, &["category", "pfmcategoryname", "pfmcategoryid", "kategorie"]);
+    let i_category = col_index(
+        &headers,
+        &["category", "pfmcategoryname", "pfmcategoryid", "kategorie"],
+    );
     let i_card = col_index(&headers, &["card", "kartennummer", "cardnumber"]);
     let i_subject = col_index(&headers, &["subject"]);
 
@@ -2254,8 +2332,15 @@ fn parse_debit_credit(debit_raw: &str, credit_raw: &str) -> Result<Decimal, Impo
 fn is_date_col_name(h: &str) -> bool {
     matches!(
         h,
-        "date" | "datum" | "booking date" | "buchungsdatum" | "trade date" | "transaction date"
-            | "date/time" | "purchase date" | "einkaufsdatum"
+        "date"
+            | "datum"
+            | "booking date"
+            | "buchungsdatum"
+            | "trade date"
+            | "transaction date"
+            | "date/time"
+            | "purchase date"
+            | "einkaufsdatum"
     )
 }
 
@@ -2337,13 +2422,7 @@ fn parse_flexible_date(s: &str) -> Result<NaiveDate, ImportError> {
     let date_part = statement_date_part(s);
 
     for fmt in [
-        "%Y-%m-%d",
-        "%d.%m.%Y",
-        "%d/%m/%Y",
-        "%Y/%m/%d",
-        "%Y%m%d",
-        "%d.%m.%y",
-        "%m/%d/%Y",
+        "%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%Y/%m/%d", "%Y%m%d", "%d.%m.%y", "%m/%d/%Y",
     ] {
         if let Ok(d) = NaiveDate::parse_from_str(date_part, fmt) {
             return Ok(d);
@@ -2527,7 +2606,12 @@ pub fn learn_payee_accounts(ledger: &Ledger) -> BTreeMap<String, String> {
     let mut counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
 
     for txn in ledger.transactions() {
-        let Some(payee) = txn.payee.as_deref().map(normalize_text).filter(|s| !s.is_empty()) else {
+        let Some(payee) = txn
+            .payee
+            .as_deref()
+            .map(normalize_text)
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         // Prefer Expenses:* and Income:* counter-accounts; fall back to any non-bank posting if needed.
@@ -2685,12 +2769,20 @@ fn suggest_category(
     if let Some(payee) = entry.payee.as_deref() {
         let norm = normalize_text(payee);
         if let Some(acct) = learned_payees.get(&norm) {
-            return (acct.clone(), Vec::new(), SuggestionSource::LearnedFromLedger);
+            return (
+                acct.clone(),
+                Vec::new(),
+                SuggestionSource::LearnedFromLedger,
+            );
         }
     }
     let norm_narr = normalize_text(&entry.narration);
     if let Some(acct) = learned_payees.get(&norm_narr) {
-        return (acct.clone(), Vec::new(), SuggestionSource::LearnedFromLedger);
+        return (
+            acct.clone(),
+            Vec::new(),
+            SuggestionSource::LearnedFromLedger,
+        );
     }
     // Look for known payees (>= 4 chars) anywhere in the narration or payee.
     let norm_haystack = normalize_text(&haystack);
@@ -2699,7 +2791,11 @@ fn suggest_category(
         .filter(|(k, _)| k.len() >= 4 && norm_haystack.contains(k.as_str()))
         .max_by_key(|(k, _)| k.len())
     {
-        return (acct.clone(), Vec::new(), SuggestionSource::LearnedFromLedger);
+        return (
+            acct.clone(),
+            Vec::new(),
+            SuggestionSource::LearnedFromLedger,
+        );
     }
 
     let fallback = if entry.amount.number < Decimal::ZERO {
@@ -2759,9 +2855,9 @@ fn classify_entry_status(
         }
         let amount_matches = txn.postings.iter().any(|p| {
             p.account == target_account
-                && p.units
-                    .as_ref()
-                    .is_some_and(|u| u.number == entry.amount.number && u.commodity == entry.amount.commodity)
+                && p.units.as_ref().is_some_and(|u| {
+                    u.number == entry.amount.number && u.commodity == entry.amount.commodity
+                })
         });
         if !amount_matches {
             continue;
@@ -2808,11 +2904,9 @@ fn classify_entry_status(
                 if matches!(
                     AccountType::from_account(&posting.account),
                     Some(AccountType::Assets | AccountType::Liabilities)
-                ) && posting
-                    .units
-                    .as_ref()
-                    .is_some_and(|u| u.number == neg_amount && u.commodity == entry.amount.commodity)
-                {
+                ) && posting.units.as_ref().is_some_and(|u| {
+                    u.number == neg_amount && u.commodity == entry.amount.commodity
+                }) {
                     let better = best_transfer
                         .as_ref()
                         .is_none_or(|(_, _, best_delta)| day_delta < *best_delta);
@@ -2840,7 +2934,11 @@ fn classify_entry_status(
     (ImportRowStatus::New, None, None)
 }
 
-fn min_date_delta(txn_date: NaiveDate, booking_date: NaiveDate, value_date: Option<NaiveDate>) -> i64 {
+fn min_date_delta(
+    txn_date: NaiveDate,
+    booking_date: NaiveDate,
+    value_date: Option<NaiveDate>,
+) -> i64 {
     let d1 = (txn_date - booking_date).num_days().abs();
     match value_date {
         Some(vd) => d1.min((txn_date - vd).num_days().abs()),
@@ -2850,7 +2948,11 @@ fn min_date_delta(txn_date: NaiveDate, booking_date: NaiveDate, value_date: Opti
 
 fn collect_entry_refs(entry: &StatementEntry) -> Vec<String> {
     let mut refs = Vec::new();
-    for r in [&entry.reference, &entry.entry_ref, &entry.account_servicer_ref] {
+    for r in [
+        &entry.reference,
+        &entry.entry_ref,
+        &entry.account_servicer_ref,
+    ] {
         if let Some(val) = r.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             refs.push(val.to_ascii_lowercase());
         }
@@ -2864,7 +2966,14 @@ fn collect_txn_refs(txn: &Transaction) -> HashSet<String> {
         let kl = k.to_ascii_lowercase();
         if matches!(
             kl.as_str(),
-            "bank-ref" | "bank_ref" | "entry-ref" | "entry_ref" | "acct-svcr-ref" | "acct_svcr_ref" | "reference" | "ref"
+            "bank-ref"
+                | "bank_ref"
+                | "entry-ref"
+                | "entry_ref"
+                | "acct-svcr-ref"
+                | "acct_svcr_ref"
+                | "reference"
+                | "ref"
         ) {
             let trimmed = v.trim();
             if !trimmed.is_empty() {

@@ -571,13 +571,18 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
                     .w_full()
                     .gap(col_gap)
                     .items_start()
+                    .child(col().grow(1.0).min_w(0.0).child(build_budget_card(
+                        cache,
+                        currency,
+                        p,
+                        chart_inner_w,
+                    )))
                     .child(
                         col()
                             .grow(1.0)
                             .min_w(0.0)
-                            .child(build_budget_card(cache, currency, p, chart_inner_w)),
+                            .child(build_recent_card(s, cache, p)),
                     )
-                    .child(col().grow(1.0).min_w(0.0).child(build_recent_card(s, cache, p)))
             } else {
                 col()
                     .w_full()

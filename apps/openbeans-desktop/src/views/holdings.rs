@@ -298,7 +298,8 @@ fn materialize(s: &Beans, date: NaiveDate) -> (Rc<Snapshot>, Rc<Histories>) {
     {
         // Every period ends on the ledger's final date. Closing lots are also in the warm cache.
         let ledger = &s.data.ledger;
-        let snapshot = Snapshot::from_lots(ledger.holdings.clone(), &ledger.prices, &currency, date);
+        let snapshot =
+            Snapshot::from_lots(ledger.holdings.clone(), &ledger.prices, &currency, date);
         cache.snapshot = Some((key, Rc::new(snapshot)));
     }
     let (_, snapshot) = cache.snapshot.as_ref().expect("snapshot filled");

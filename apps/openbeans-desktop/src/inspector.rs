@@ -649,7 +649,10 @@ fn attachments_section(s: &Beans, p: &Palette, items: &[AttachmentRef]) -> El {
             pill_row = pill_row
                 .cursor(Cursor::Pointer)
                 .hover_fill(p.tint)
-                .help(format!("Click to open {}", display_path(&att.resolved_path)))
+                .help(format!(
+                    "Click to open {}",
+                    display_path(&att.resolved_path)
+                ))
                 .on_press(move |st: &mut Beans| {
                     if let Err(err) = open_attachment_externally(&open_path) {
                         st.toast(format!("Could not open attachment: {err}"));
@@ -693,8 +696,7 @@ fn attachments_section(s: &Beans, p: &Palette, items: &[AttachmentRef]) -> El {
                         }
                         Some(PdfPreviewState::Loading) => {
                             card = card.child(
-                                label("Rendering PDF page 1 preview...", 11.0, p.secondary)
-                                    .px(6.0),
+                                label("Rendering PDF page 1 preview...", 11.0, p.secondary).px(6.0),
                             );
                         }
                         Some(PdfPreviewState::Unavailable(reason)) => {
@@ -718,12 +720,20 @@ fn attachments_section(s: &Beans, p: &Palette, items: &[AttachmentRef]) -> El {
                                             .truncate(),
                                     )
                                     .child(
-                                        button(p, format!("inspector-pdf-prev-{idx}"), "Preview", false)
-                                            .h(24.0)
-                                            .px(8.0)
-                                            .on_press(move |st: &mut Beans| {
-                                                st.attachments.request_pdf_preview(pdf_path.clone());
-                                            }),
+                                        button(
+                                            p,
+                                            format!("inspector-pdf-prev-{idx}"),
+                                            "Preview",
+                                            false,
+                                        )
+                                        .h(24.0)
+                                        .px(8.0)
+                                        .on_press(
+                                            move |st: &mut Beans| {
+                                                st.attachments
+                                                    .request_pdf_preview(pdf_path.clone());
+                                            },
+                                        ),
                                     ),
                             );
                         }

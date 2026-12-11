@@ -12,6 +12,7 @@ clap.workspace = true
 csv.workspace = true
 hex.workspace = true
 num-bigint.workspace = true
+openbeans-cli.workspace = true
 openbeans-core.workspace = true
 openbeans-store.workspace = true
 rune = { workspace = true, features = ["dbus", "metal-backend", "x11", "native-file-dialog", "tooling"] }

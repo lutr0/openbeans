@@ -1,8 +1,8 @@
 # OpenBeans
 
-**A fast, native GPU desktop app for [Beancount](https://beancount.github.io/) ledgers, built in pure Rust.**
+**A fast native desktop app and headless browser server for [Beancount](https://beancount.github.io/) ledgers, built in Rust.**
 
-OpenBeans gives you the depth of plain-text double-entry accounting without browser lag, Electron memory overhead, or Python setup. Your `.beancount` files and Git history stay 100% canonical while OpenBeans indexes them into a local SQLite WAL + FTS5 cache so 25,000+ transactions feel instant.
+Your `.beancount` files and Git history stay canonical. OpenBeans indexes them into a local SQLite WAL + FTS5 cache for fast browsing, search, and reports in the native app or on a desktop or mobile browser.
 
 ![OpenBeans Overview](docs/screenshots/overview-dark.png)
 
@@ -51,6 +51,26 @@ You can also open any `.beancount` or `.bean` file while running with **`Ctrl+O`
 ```bash
 cargo run --release -p openbeans-desktop -- --bench
 ```
+
+### 4. Serve the same ledger in a browser
+
+```bash
+cargo build --release -p openbeans-cli
+./target/release/openbeans serve --demo
+./target/release/openbeans serve ./main.beancount --read-only
+```
+
+Open <http://127.0.0.1:8787/>. The CLI needs no GPU, display server, Node.js, or private network service. `openbeans-desktop serve`, for users who already have the desktop binary, accepts the same options. Use `openbeans bench [LEDGER]` for the headless benchmark.
+
+For a trusted LAN, use `openbeans serve ./main.beancount --bind 0.0.0.0:8787 --token YOUR_SECRET`, or use `--generate-token` to print a fresh random token at startup. Plain HTTP does not encrypt the token or ledger. For other networks, keep the server on loopback with a token and terminate HTTPS at a reverse proxy. Example Caddyfile:
+
+```caddyfile
+books.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+See the [browser server guide](docs/GUIDE.md#browser-server) for token files, proxy subpaths, and read-only behavior.
 
 ---
 
@@ -146,7 +166,7 @@ Measured with `cargo run --release -p openbeans-desktop -- --bench` on the 25,33
 
 ## Architecture
 
-OpenBeans is a clean 3-crate Rust workspace (`#![forbid(unsafe_code)]`):
+OpenBeans is a five-crate Rust workspace (`#![forbid(unsafe_code)]`):
 
 ```text
 openbeans/
@@ -154,8 +174,9 @@ openbeans/
 │                           # native BQL runner, SHA-256 safe writer, bank importer, attachments
 ├── crates/openbeans-store  # Disposable SQLite WAL + FTS5 index, persistent disk cache,
 │                           # atomic incremental updates, rollups, running balances, multi-year queries
-└── apps/openbeans-desktop  # Pure anomalyco/rune + rune-kit native GPU desktop app
-                            # (8 workspaces, virtualized journal, charts, themes, headless --snap)
+├── crates/openbeans-serve  # Headless HTTP, token and session auth, bounded JSON API, embedded web app
+├── apps/openbeans-cli      # Headless openbeans serve and openbeans bench commands
+└── apps/openbeans-desktop  # Rune native GPU desktop app and optional serve command
 ```
 
 For deeper details on workflows, safe editing guarantees, bank CSV/XML formats, and headless snapshot testing, see the **[User Guide](docs/GUIDE.md)**.

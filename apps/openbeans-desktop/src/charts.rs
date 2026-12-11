@@ -1924,10 +1924,7 @@ pub fn account_sparkline(
         shape = shape.rounded_rect([last[0] - 3.0, last[1] - 3.0, 6.0, 6.0], 3.0, stroke_color);
     }
 
-    canvas(shape)
-        .key("account-sparkline-canvas")
-        .w(w)
-        .h(h)
+    canvas(shape).key("account-sparkline-canvas").w(w).h(h)
 }
 
 pub fn account_flow_bars(
@@ -1985,10 +1982,7 @@ pub fn account_flow_bars(
         }
     }
 
-    canvas(shape)
-        .key("account-flow-bars-canvas")
-        .w(w)
-        .h(h)
+    canvas(shape).key("account-flow-bars-canvas").w(w).h(h)
 }
 
 // -----------------------------------------------------------------------------
@@ -2095,7 +2089,11 @@ pub fn cashflow_sankey(
         let label = sankey_short_name(acct);
         left_nodes.push((
             Some(acct.clone()),
-            if label.is_empty() { acct.clone() } else { label },
+            if label.is_empty() {
+                acct.clone()
+            } else {
+                label
+            },
             *amt,
             col_c,
         ));
@@ -2121,18 +2119,17 @@ pub fn cashflow_sankey(
     let max_right_exp = 5usize;
     let mut right_nodes: Vec<(Option<String>, String, Decimal, Color)> = Vec::new();
     if data.net_savings > Decimal::ZERO {
-        right_nodes.push((
-            None,
-            "Net Savings".to_owned(),
-            data.net_savings,
-            p.green,
-        ));
+        right_nodes.push((None, "Net Savings".to_owned(), data.net_savings, p.green));
     }
     for (i, (acct, amt)) in positive_expenses.iter().take(max_right_exp).enumerate() {
         let label = sankey_short_name(acct);
         right_nodes.push((
             Some(acct.clone()),
-            if label.is_empty() { acct.clone() } else { label },
+            if label.is_empty() {
+                acct.clone()
+            } else {
+                label
+            },
             *amt,
             palette[i % palette.len()],
         ));
@@ -2147,7 +2144,10 @@ pub fn cashflow_sankey(
         if other > Decimal::ZERO {
             right_nodes.push((
                 Some("Expenses".to_owned()),
-                format!("Other Expenses ({})", positive_expenses.len() - max_right_exp),
+                format!(
+                    "Other Expenses ({})",
+                    positive_expenses.len() - max_right_exp
+                ),
                 other,
                 p.secondary,
             ));
@@ -2174,30 +2174,31 @@ pub fn cashflow_sankey(
     let hub_total = left_total.max(right_total).max(1e-6);
 
     // Compute stacked node vertical slots (minimum 18px per bar so every ribbon is legible)
-    let layout_column = |nodes: &[(Option<String>, String, Decimal, Color)], total: f64| -> Vec<(f32, f32)> {
-        let n = nodes.len();
-        if n == 0 {
-            return Vec::new();
-        }
-        let gaps = node_gap * (n.saturating_sub(1) as f32);
-        let avail = (usable_h - gaps).max(n as f32 * 14.0);
-        let min_bar = (avail / (n as f32 * 2.4)).clamp(12.0, 22.0);
-        let raw_heights: Vec<f32> = nodes
-            .iter()
-            .map(|(_, _, v, _)| ((v.to_f64().max(0.0) / total) as f32 * avail).max(min_bar))
-            .collect();
-        let sum_h: f32 = raw_heights.iter().sum();
-        let scale = if sum_h > avail { avail / sum_h } else { 1.0 };
-        let scaled: Vec<f32> = raw_heights.into_iter().map(|bh| bh * scale).collect();
-        let total_used: f32 = scaled.iter().sum::<f32>() + gaps;
-        let mut y = pad_y + ((usable_h - total_used) * 0.5).max(0.0);
-        let mut out = Vec::with_capacity(n);
-        for bh in scaled {
-            out.push((y, y + bh));
-            y += bh + node_gap;
-        }
-        out
-    };
+    let layout_column =
+        |nodes: &[(Option<String>, String, Decimal, Color)], total: f64| -> Vec<(f32, f32)> {
+            let n = nodes.len();
+            if n == 0 {
+                return Vec::new();
+            }
+            let gaps = node_gap * (n.saturating_sub(1) as f32);
+            let avail = (usable_h - gaps).max(n as f32 * 14.0);
+            let min_bar = (avail / (n as f32 * 2.4)).clamp(12.0, 22.0);
+            let raw_heights: Vec<f32> = nodes
+                .iter()
+                .map(|(_, _, v, _)| ((v.to_f64().max(0.0) / total) as f32 * avail).max(min_bar))
+                .collect();
+            let sum_h: f32 = raw_heights.iter().sum();
+            let scale = if sum_h > avail { avail / sum_h } else { 1.0 };
+            let scaled: Vec<f32> = raw_heights.into_iter().map(|bh| bh * scale).collect();
+            let total_used: f32 = scaled.iter().sum::<f32>() + gaps;
+            let mut y = pad_y + ((usable_h - total_used) * 0.5).max(0.0);
+            let mut out = Vec::with_capacity(n);
+            for bh in scaled {
+                out.push((y, y + bh));
+                y += bh + node_gap;
+            }
+            out
+        };
 
     let left_slots = layout_column(&left_nodes, left_total);
     let right_slots = layout_column(&right_nodes, right_total);
@@ -2358,7 +2359,11 @@ pub fn cashflow_sankey(
         .fill(p.surface)
         .border(1.0, p.accent.alpha(0.45))
         .child(ui::mono("TOTAL INCOME", 9.0, p.muted))
-        .child(ui::mono(fmt_money(data.total_income, currency), 11.5, p.accent));
+        .child(ui::mono(
+            fmt_money(data.total_income, currency),
+            11.5,
+            p.accent,
+        ));
 
     let center_box = el()
         .w(canvas_w)
@@ -2571,7 +2576,10 @@ pub fn expense_treemap(
             .hover_fill(hover_color)
             .border(1.0, border_color)
             .cursor(Cursor::Pointer)
-            .help(format!("{} · {} ({}) - click to drill down", node.account, amt_str, pct_str))
+            .help(format!(
+                "{} · {} ({}) - click to drill down",
+                node.account, amt_str, pct_str
+            ))
             .on_press(move |s: &mut Beans| s.journal_account(acct.clone()));
 
         if tw >= 116.0 && th >= 60.0 {
@@ -2583,7 +2591,11 @@ pub fn expense_treemap(
                         .gap(6.0)
                         .center_y()
                         .child(ui::dot(base_color))
-                        .child(ui::strong(node.label.clone(), 12.5, p.ink).truncate().grow(1.0))
+                        .child(
+                            ui::strong(node.label.clone(), 12.5, p.ink)
+                                .truncate()
+                                .grow(1.0),
+                        )
                         .child(ui::mono(pct_str, 10.5, base_color)),
                 )
                 .child(ui::mono(amt_str, 12.0, p.ink).truncate());
@@ -2603,7 +2615,11 @@ pub fn expense_treemap(
                             .gap(4.0)
                             .justify_between()
                             .child(ui::label(sub.label.clone(), 10.0, p.secondary).truncate())
-                            .child(ui::mono(fmt_money_value(sub.value, currency), 10.0, p.secondary)),
+                            .child(ui::mono(
+                                fmt_money_value(sub.value, currency),
+                                10.0,
+                                p.secondary,
+                            )),
                     );
                 }
                 tile = tile.child(breakdown);

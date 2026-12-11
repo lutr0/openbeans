@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/openbeans-core",
     "crates/openbeans-store",
+    "crates/openbeans-serve",
+    "apps/openbeans-cli",
     "apps/openbeans-desktop",
 ]
 
@@ -15,6 +17,8 @@ authors = ["OpenBeans"]
 [workspace.dependencies]
 openbeans-core = { path = "crates/openbeans-core" }
 openbeans-store = { path = "crates/openbeans-store" }
+openbeans-serve = { path = "crates/openbeans-serve" }
+openbeans-cli = { path = "apps/openbeans-cli" }
 
 # Pinned anomalyco/rune native GPU UI framework crates
 rune = { git = "https://github.com/anomalyco/rune", rev = "4f71f794681774c7887a323f9800516368c8e451", default-features = false, features = ["accessibility", "embedded-fonts", "svg"] }
@@ -22,10 +26,12 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4f71f794681774c78
 
 # Backend dependencies
 anyhow = "1"
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 glob = "0.3"
+getrandom = "0.4"
 hex = "0.4"
 itoa = "1"
 num-bigint = "0.4"
@@ -37,6 +43,8 @@ serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
+tiny_http = "0.12"
+url = "2.5"
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4f71f794681774c7887a323f9800516368c8e451" }

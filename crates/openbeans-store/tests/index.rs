@@ -289,7 +289,10 @@ fn persistent_cache_hit_invalidation_and_rebuild() {
     assert_eq!(warm.meta, cold_meta);
     assert_eq!(warm.store.read_cache_meta().unwrap().unwrap(), cold_meta);
     assert_eq!(
-        warm.store.count_journal(&JournalFilter::default()).unwrap().value,
+        warm.store
+            .count_journal(&JournalFilter::default())
+            .unwrap()
+            .value,
         1
     );
     drop(warm);
@@ -345,7 +348,10 @@ fn incremental_update_on_full_demo_matches_full_rebuild_100_percent() {
     let edited_ledger = load(&root);
 
     // Apply incremental update to the existing persistent store
-    let stats = loaded.store.apply_incremental_update(&edited_ledger).unwrap();
+    let stats = loaded
+        .store
+        .apply_incremental_update(&edited_ledger)
+        .unwrap();
     assert!(stats.incremental);
     assert_eq!(stats.added_txns, 1);
     assert_eq!(stats.removed_txns, 0);
@@ -398,13 +404,31 @@ fn incremental_update_on_full_demo_matches_full_rebuild_100_percent() {
     );
     for offset in [0, 50, 12_000, 24_080] {
         assert_eq!(
-            strip_ids(loaded.store.query_journal_page(&filter, 25, offset).unwrap().rows),
-            strip_ids(reference.query_journal_page(&filter, 25, offset).unwrap().rows),
+            strip_ids(
+                loaded
+                    .store
+                    .query_journal_page(&filter, 25, offset)
+                    .unwrap()
+                    .rows
+            ),
+            strip_ids(
+                reference
+                    .query_journal_page(&filter, 25, offset)
+                    .unwrap()
+                    .rows
+            ),
             "journal page mismatch at offset {offset}"
         );
     }
 
-    for q in ["Portland Roasters", "specialty", "cafe receipt", "6.50", ">500", "Trader Joe's"] {
+    for q in [
+        "Portland Roasters",
+        "specialty",
+        "cafe receipt",
+        "6.50",
+        ">500",
+        "Trader Joe's",
+    ] {
         assert_eq!(
             strip_hits(loaded.store.omnibox_search(q, 20).unwrap().hits),
             strip_hits(reference.omnibox_search(q, 20).unwrap().hits),
@@ -460,12 +484,23 @@ fn incremental_update_on_full_demo_matches_full_rebuild_100_percent() {
             .points
     );
     assert_eq!(
-        loaded.store.net_worth_series(from, to, "USD").unwrap().points,
+        loaded
+            .store
+            .net_worth_series(from, to, "USD")
+            .unwrap()
+            .points,
         reference.net_worth_series(from, to, "USD").unwrap().points
     );
     assert_eq!(
-        loaded.store.cashflow_sankey(from, to, "USD").unwrap().total_expenses,
-        reference.cashflow_sankey(from, to, "USD").unwrap().total_expenses
+        loaded
+            .store
+            .cashflow_sankey(from, to, "USD")
+            .unwrap()
+            .total_expenses,
+        reference
+            .cashflow_sankey(from, to, "USD")
+            .unwrap()
+            .total_expenses
     );
     assert_eq!(
         loaded.store.expense_treemap(from, to, "USD", 3).unwrap(),
@@ -558,10 +593,16 @@ fn account_journal_timeline_tracks_running_balance_assertions_and_summary() {
     assert_eq!(timeline.summary.monthly_buckets[0].inflow, d("500"));
     assert_eq!(timeline.summary.monthly_buckets[0].outflow, d("150"));
     assert_eq!(timeline.summary.monthly_buckets[0].net, d("350"));
-    assert_eq!(timeline.summary.monthly_buckets[0].closing_balance, d("1350"));
+    assert_eq!(
+        timeline.summary.monthly_buckets[0].closing_balance,
+        d("1350")
+    );
     assert_eq!(timeline.summary.monthly_buckets[1].inflow, d("0"));
     assert_eq!(timeline.summary.monthly_buckets[1].outflow, d("50"));
-    assert_eq!(timeline.summary.monthly_buckets[1].closing_balance, d("1300"));
+    assert_eq!(
+        timeline.summary.monthly_buckets[1].closing_balance,
+        d("1300")
+    );
     assert_eq!(
         timeline.summary.sparkline.last().unwrap().balance,
         timeline.summary.closing_balance.value
@@ -608,7 +649,10 @@ fn account_journal_timeline_tracks_running_balance_assertions_and_summary() {
         .unwrap();
     // Opening: 1000 USD + 100 EUR @ 1.10 = 1110 USD
     assert_eq!(parent_timeline.summary.opening_balance.value, d("1110"));
-    assert_eq!(parent_timeline.summary.opening_balance.units["EUR"], d("100"));
+    assert_eq!(
+        parent_timeline.summary.opening_balance.units["EUR"],
+        d("100")
+    );
     // Closing: 1300 USD + 100 EUR @ 1.20 = 1420 USD
     assert_eq!(parent_timeline.summary.closing_balance.value, d("1420"));
 }
@@ -788,7 +832,10 @@ fn multi_year_comparison_driver_payees_sankey_and_treemap_consistency() {
     // Trader Joe's: 550 - 300 = +250, Costco: 150 - 200 = -50; sum = +200 == latest_delta!
     assert_eq!(
         groceries.top_driver_payees,
-        vec![("Trader Joe's".into(), d("250")), ("Costco".into(), d("-50"))]
+        vec![
+            ("Trader Joe's".into(), d("250")),
+            ("Costco".into(), d("-50"))
+        ]
     );
 
     // Sankey cashflow for 2025

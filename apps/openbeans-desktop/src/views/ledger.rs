@@ -271,7 +271,11 @@ fn performance(s: &Beans, p: &Palette, metrics: &Metrics, width: f32) -> El {
     };
     let open_total = metric(
         p,
-        if lm.cache_hit { "Cache Open" } else { "Load Total" },
+        if lm.cache_hit {
+            "Cache Open"
+        } else {
+            "Load Total"
+        },
         mono(latency(s.data.load_elapsed_us), 13.0, p.accent),
     );
     let parse = metric(
@@ -895,9 +899,13 @@ fn empty(p: &Palette, message: &str) -> El {
 
 fn source_ref(p: &Palette, root: &Path, span: &SourceSpan) -> El {
     let path = relative(root, &span.file);
-    mono(format!("{}:{}", display_path(path), span.line), 10.0, p.muted)
-        .truncate_middle()
-        .selectable(true)
+    mono(
+        format!("{}:{}", display_path(path), span.line),
+        10.0,
+        p.muted,
+    )
+    .truncate_middle()
+    .selectable(true)
 }
 
 fn relative<'a>(root: &Path, path: &'a Path) -> &'a Path {

@@ -15,9 +15,7 @@ use openbeans_core::{
     },
     writer::{WriterError, commit_preview, preview_append_batch},
 };
-use rune::{
-    Color, Cursor, Curve, El, FileDialogOptions, TextEdit, Tx, col, icon, row, spacer,
-};
+use rune::{Color, Cursor, Curve, El, FileDialogOptions, TextEdit, Tx, col, icon, row, spacer};
 
 use crate::{
     charts::fmt_exact_amount,
@@ -403,7 +401,12 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
             .fill(p.red.alpha(0.14))
             .border(1.0, p.red.alpha(0.35))
             .child(icon(&icons::WARNING, 14.0).color(p.red).a11y_hidden())
-            .child(ui::label(err.as_str(), 12.0, p.red).grow(1.0).min_w(0.0).wrap())
+            .child(
+                ui::label(err.as_str(), 12.0, p.red)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap(),
+            )
     });
 
     let Some(staged) = &s.import.staged else {
@@ -498,16 +501,9 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                 .gap(8.0)
                 .center_y()
                 .flex_wrap()
-                .child(ui::badge(
-                    format_label(staged.format),
-                    p.accent,
-                    p.tint,
-                ))
+                .child(ui::badge(format_label(staged.format), p.accent, p.tint))
                 .child(ui::mono(
-                    s.import
-                        .source_name
-                        .as_deref()
-                        .unwrap_or("statement"),
+                    s.import.source_name.as_deref().unwrap_or("statement"),
                     11.5,
                     p.ink,
                 ))
@@ -590,16 +586,28 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                         .on_press(|st: &mut Beans| {
                             if let Some(staged) = &mut st.import.staged {
                                 for r in &mut staged.rows {
-                                    r.selected = !matches!(r.status, ImportRowStatus::PossibleDuplicate { .. });
+                                    r.selected = !matches!(
+                                        r.status,
+                                        ImportRowStatus::PossibleDuplicate { .. }
+                                    );
                                 }
                             }
                         }),
                 )
                 .child(
-                    ui::button(p, "import-toggle-diff", if s.import.show_diff { "Hide Diff" } else { "Show Diff" }, s.import.show_diff)
-                        .h(26.0)
-                        .px(8.0)
-                        .on_press(|st: &mut Beans| st.import.show_diff = !st.import.show_diff),
+                    ui::button(
+                        p,
+                        "import-toggle-diff",
+                        if s.import.show_diff {
+                            "Hide Diff"
+                        } else {
+                            "Show Diff"
+                        },
+                        s.import.show_diff,
+                    )
+                    .h(26.0)
+                    .px(8.0)
+                    .on_press(|st: &mut Beans| st.import.show_diff = !st.import.show_diff),
                 ),
         );
 
@@ -621,7 +629,11 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline)
                 .child(ui::strong("Use", 10.5, p.secondary).w(32.0))
                 .child(ui::strong("Date", 10.5, p.secondary).w(88.0))
-                .child(ui::strong("Payee / Memo", 10.5, p.secondary).grow(1.4).min_w(0.0))
+                .child(
+                    ui::strong("Payee / Memo", 10.5, p.secondary)
+                        .grow(1.4)
+                        .min_w(0.0),
+                )
                 .child(
                     row()
                         .w(116.0)
@@ -629,7 +641,11 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                         .child(ui::strong("Amount", 10.5, p.secondary)),
                 )
                 .child(ui::strong("Status", 10.5, p.secondary).w(96.0))
-                .child(ui::strong("Counter-Account", 10.5, p.secondary).grow(1.2).min_w(0.0)),
+                .child(
+                    ui::strong("Counter-Account", 10.5, p.secondary)
+                        .grow(1.2)
+                        .min_w(0.0),
+                ),
         );
 
     for (idx, r) in staged.rows.iter().enumerate() {
@@ -654,7 +670,9 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
 
         let (st_label, st_fg, st_bg) = match &r.status {
             ImportRowStatus::New => ("New", p.green, p.green.alpha(0.15)),
-            ImportRowStatus::PossibleDuplicate { .. } => ("Duplicate?", p.amber, p.amber.alpha(0.16)),
+            ImportRowStatus::PossibleDuplicate { .. } => {
+                ("Duplicate?", p.amber, p.amber.alpha(0.16))
+            }
             ImportRowStatus::TransferCandidate { .. } => ("Transfer", p.blue, p.blue.alpha(0.15)),
         };
 
@@ -690,21 +708,26 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                 .gap(4.0)
                 .center_y()
                 .child(
-                    ui::field(p, "import-row-acct-edit", &s.import.row_account_edit, "Account")
-                        .label("Counter-account")
-                        .h(26.0)
-                        .grow(1.0)
-                        .on_edit(|st: &mut Beans| &mut st.import.row_account_edit)
-                        .on_submit(move |st: &mut Beans, _| {
-                            let val = st.import.row_account_edit.text.trim().to_owned();
-                            if !val.is_empty()
-                                && let Some(staged) = &mut st.import.staged
-                                && let Some(row) = staged.rows.get_mut(idx)
-                            {
-                                row.suggested_account = val;
-                            }
-                            st.import.editing_row = None;
-                        }),
+                    ui::field(
+                        p,
+                        "import-row-acct-edit",
+                        &s.import.row_account_edit,
+                        "Account",
+                    )
+                    .label("Counter-account")
+                    .h(26.0)
+                    .grow(1.0)
+                    .on_edit(|st: &mut Beans| &mut st.import.row_account_edit)
+                    .on_submit(move |st: &mut Beans, _| {
+                        let val = st.import.row_account_edit.text.trim().to_owned();
+                        if !val.is_empty()
+                            && let Some(staged) = &mut st.import.staged
+                            && let Some(row) = staged.rows.get_mut(idx)
+                        {
+                            row.suggested_account = val;
+                        }
+                        st.import.editing_row = None;
+                    }),
                 )
                 .child(
                     ui::button(p, format!("import-row-save-{idx}"), "OK", true)
@@ -766,7 +789,16 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
             .hover_motion(HOVER, HOVER)
             .press_motion(Curve::Instant, Curve::Instant)
             .border_sides(
-                [0.0, 0.0, if idx + 1 < staged.rows.len() { 1.0 } else { 0.0 }, 0.0],
+                [
+                    0.0,
+                    0.0,
+                    if idx + 1 < staged.rows.len() {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    0.0,
+                ],
                 p.hairline,
             )
             .child(row().w(32.0).center_y().child(checkbox))
@@ -777,7 +809,9 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                     .min_w(0.0)
                     .gap(1.0)
                     .child(ui::strong(title, 12.0, p.ink).truncate())
-                    .children((!memo.is_empty()).then(|| ui::label(memo, 10.5, p.muted).truncate())),
+                    .children(
+                        (!memo.is_empty()).then(|| ui::label(memo, 10.5, p.muted).truncate()),
+                    ),
             )
             .child(
                 row()
@@ -809,7 +843,11 @@ pub fn view(s: &Beans, p: &Palette, _width: f32) -> El {
                 row()
                     .w_full()
                     .center_y()
-                    .child(ui::strong("Live .beancount Batch Diff Preview", 13.0, p.ink))
+                    .child(ui::strong(
+                        "Live .beancount Batch Diff Preview",
+                        13.0,
+                        p.ink,
+                    ))
                     .child(spacer())
                     .child(ui::mono(
                         format!("{selected_count} selected -> {target_rel}"),
@@ -886,14 +924,15 @@ mod tests {
 
     #[test]
     fn sample_camt053_parses_and_ties_out() {
-        let parsed = parse_statement(
-            Path::new("sample.xml"),
-            SAMPLE_CAMT053_XML.as_bytes(),
-        )
-        .expect("sample camt.053 must parse");
+        let parsed = parse_statement(Path::new("sample.xml"), SAMPLE_CAMT053_XML.as_bytes())
+            .expect("sample camt.053 must parse");
         assert_eq!(parsed.format, StatementFormat::Camt053);
         assert_eq!(parsed.entries.len(), 6);
         assert_eq!(parsed.balance_tied, Some(true));
-        assert!(parsed.warnings.is_empty(), "warnings: {:?}", parsed.warnings);
+        assert!(
+            parsed.warnings.is_empty(),
+            "warnings: {:?}",
+            parsed.warnings
+        );
     }
 }

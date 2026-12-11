@@ -114,6 +114,44 @@ pub struct NetWorthSeries {
     pub elapsed_us: u64,
 }
 
+/// An overview pair is either a subtotal in reporting currency or exact native units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverviewValues {
+    Priced {
+        first: Decimal,
+        second: Decimal,
+        net: Decimal,
+        unpriced_commodities: usize,
+    },
+    Units {
+        first: Inventory,
+        second: Inventory,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewPoint {
+    pub month: String,
+    pub date: NaiveDate,
+    /// Income / expenses for cash flow; assets / debt for net worth.
+    pub values: OverviewValues,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewSeries {
+    pub opening_net_worth: OverviewPoint,
+    pub net_worth: Vec<OverviewPoint>,
+    pub cashflow: Vec<OverviewPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewExpense {
+    pub account: String,
+    pub amount: Option<Decimal>,
+    pub units: Option<Inventory>,
+    pub unpriced_commodities: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpenseRow {
     pub account: String,
@@ -327,7 +365,11 @@ impl Store {
             node.children.reverse();
             let parent_name = account.rsplit_once(':').map(|(name, _)| name.to_owned());
             let prior_total = node.prior.balances_with_mode(prior_values.as_ref())?;
-            let delta = compute_balance_delta(&total, &prior_total, matches!(conversion, ConversionMode::Units))?;
+            let delta = compute_balance_delta(
+                &total,
+                &prior_total,
+                matches!(conversion, ConversionMode::Units),
+            )?;
             let result = AccountNode {
                 account,
                 opened: node.opened,
@@ -361,42 +403,20 @@ impl Store {
         operating_currency: &str,
     ) -> Result<CashflowSeries, StoreError> {
         let started = Instant::now();
-        let mut buckets = month_buckets::<Pair>(date_from, date_to)?;
-        self.visit_flows(
-            Some(date_from),
-            date_to,
-            |month, account, commodity, amount| {
-                let root = account_root(account);
-                if matches!(root, "Income" | "Expenses") {
-                    let (_, pair) = buckets
-                        .get_mut(month)
-                        .expect("flow month is within the report window");
-                    let units = if root == "Income" {
-                        &mut pair.first
-                    } else {
-                        &mut pair.second
-                    };
-                    add_amount(units, commodity, Decimal::parse_str(amount)?)?;
-                }
-                Ok(())
-            },
-        )?;
+        let (cashflow, _, _) =
+            self.overview_buckets::<true, false>(date_from, date_to, FlowSource::Units)?;
         let prices = self.rollup_prices(operating_currency, date_to)?;
-        let mut points = Vec::with_capacity(buckets.len());
-        for (month, (date, pair)) in buckets {
-            let valuation = Valuation::new(&prices, operating_currency, date);
-            let mut unpriced = BTreeSet::new();
-            let income = valuation
-                .subtotal(&pair.first, &mut unpriced)?
-                .checked_neg()?;
-            let expenses = valuation.subtotal(&pair.second, &mut unpriced)?;
+        let mut points = Vec::with_capacity(cashflow.len());
+        for (month, (date, pair)) in cashflow {
+            let val = Valuation::new(&prices, operating_currency, date);
+            let (income, expenses, net, unpriced_commodities) = priced_overview(&pair, &val, true)?;
             points.push(CashflowPoint {
                 month,
                 date,
                 income,
                 expenses,
-                net: income.checked_sub(expenses)?,
-                unpriced_commodities: unpriced.len(),
+                net,
+                unpriced_commodities,
             });
         }
         Ok(CashflowSeries {
@@ -412,55 +432,137 @@ impl Store {
         operating_currency: &str,
     ) -> Result<NetWorthSeries, StoreError> {
         let started = Instant::now();
-        let mut buckets = month_buckets::<Pair>(date_from, date_to)?;
-        let mut cumulative = Pair::default();
-        let accumulate = |pair: &mut Pair, account: &str, commodity: &str, amount: &str| {
-            let units = match account_root(account) {
-                "Assets" => &mut pair.first,
-                "Liabilities" => &mut pair.second,
-                _ => return Ok(()),
-            };
-            add_amount(units, commodity, Decimal::parse_str(amount)?)
-        };
-        if let Some(prior_end) = date_from.pred_opt() {
-            self.visit_flows(None, prior_end, |_, account, commodity, amount| {
-                accumulate(&mut cumulative, account, commodity, amount)
-            })?;
-        }
-        self.visit_flows(
-            Some(date_from),
-            date_to,
-            |month, account, commodity, amount| {
-                let (_, pair) = buckets
-                    .get_mut(month)
-                    .expect("flow month is within the report window");
-                accumulate(pair, account, commodity, amount)
-            },
-        )?;
+        let (_, wealth, mut cumulative) =
+            self.overview_buckets::<false, true>(date_from, date_to, FlowSource::Units)?;
         let prices = self.rollup_prices(operating_currency, date_to)?;
-        let mut points = Vec::with_capacity(buckets.len());
-        for (month, (date, pair)) in buckets {
-            add_inventory(&mut cumulative.first, &pair.first)?;
-            add_inventory(&mut cumulative.second, &pair.second)?;
-            let valuation = Valuation::new(&prices, operating_currency, date);
-            let mut unpriced = BTreeSet::new();
-            let assets = valuation.subtotal(&cumulative.first, &mut unpriced)?;
-            let liabilities = valuation
-                .subtotal(&cumulative.second, &mut unpriced)?
-                .checked_neg()?;
+        let mut points = Vec::with_capacity(wealth.len());
+        for (month, (date, pair)) in wealth {
+            add_pair(&mut cumulative, &pair)?;
+            let val = Valuation::new(&prices, operating_currency, date);
+            let (assets, liabilities, net_worth, unpriced_commodities) =
+                priced_overview(&cumulative, &val, false)?;
             points.push(NetWorthPoint {
                 month,
                 date,
                 assets,
                 liabilities,
-                net_worth: assets.checked_sub(liabilities)?,
-                unpriced_commodities: unpriced.len(),
+                net_worth,
+                unpriced_commodities,
             });
         }
         Ok(NetWorthSeries {
             points,
             elapsed_us: elapsed_us(started),
         })
+    }
+
+    pub fn overview_series(
+        &self,
+        date_from: NaiveDate,
+        date_to: NaiveDate,
+        conversion: &ConversionMode,
+    ) -> Result<OverviewSeries, StoreError> {
+        let (cashflow, wealth, mut cumulative) =
+            self.overview_buckets::<true, true>(date_from, date_to, flow_source(conversion))?;
+        let prices = conversion_quote(conversion)
+            .map(|quote| {
+                self.rollup_prices(quote, date_to)
+                    .map(|prices| (prices, quote))
+            })
+            .transpose()?;
+        let point = |month, date, pair: &Pair, is_cashflow| {
+            let values = match &prices {
+                Some((prices, quote)) => {
+                    let val = Valuation::new(prices, quote, date);
+                    let (first, second, net, unpriced_commodities) =
+                        priced_overview(pair, &val, is_cashflow)?;
+                    OverviewValues::Priced {
+                        first,
+                        second,
+                        net,
+                        unpriced_commodities,
+                    }
+                }
+                None => OverviewValues::Units {
+                    first: signed_inventory(&pair.first, is_cashflow)?,
+                    second: signed_inventory(&pair.second, !is_cashflow)?,
+                },
+            };
+            Ok::<_, StoreError>(OverviewPoint {
+                month,
+                date,
+                values,
+            })
+        };
+        let opening_date = date_from.pred_opt().unwrap_or(date_from);
+        let opening_net_worth = point(month_key(opening_date), opening_date, &cumulative, false)?;
+        let mut net_worth = Vec::with_capacity(wealth.len());
+        for (month, (date, pair)) in wealth {
+            add_pair(&mut cumulative, &pair)?;
+            net_worth.push(point(month, date, &cumulative, false)?);
+        }
+        let cashflow = cashflow
+            .into_iter()
+            .map(|(month, (date, pair))| point(month, date, &pair, true))
+            .collect::<Result<_, _>>()?;
+        Ok(OverviewSeries {
+            opening_net_worth,
+            net_worth,
+            cashflow,
+        })
+    }
+
+    fn overview_buckets<const CASH: bool, const WEALTH: bool>(
+        &self,
+        from: NaiveDate,
+        to: NaiveDate,
+        source: FlowSource,
+    ) -> Result<(MonthlyPairs, MonthlyPairs, Pair), StoreError> {
+        let mut cashflow = if CASH {
+            month_buckets::<Pair>(from, to)?
+        } else {
+            BTreeMap::new()
+        };
+        let mut wealth = if WEALTH {
+            month_buckets::<Pair>(from, to)?
+        } else {
+            BTreeMap::new()
+        };
+        let mut opening = Pair::default();
+        if WEALTH && let Some(day) = from.pred_opt() {
+            self.visit_flows_source(None, day, source, |_, account, commodity, amount| {
+                let target = match account_root(account) {
+                    "Assets" => &mut opening.first,
+                    "Liabilities" => &mut opening.second,
+                    _ => return Ok(()),
+                };
+                add_amount(target, commodity, Decimal::parse_str(amount)?)
+            })?;
+        }
+        self.visit_flows_source(
+            Some(from),
+            to,
+            source,
+            |month, account, commodity, amount| {
+                let (buckets, use_first) = match account_root(account) {
+                    "Income" if CASH => (&mut cashflow, true),
+                    "Expenses" if CASH => (&mut cashflow, false),
+                    "Assets" if WEALTH => (&mut wealth, true),
+                    "Liabilities" if WEALTH => (&mut wealth, false),
+                    _ => return Ok(()),
+                };
+                let (_, pair) = buckets
+                    .get_mut(month)
+                    .expect("flow month is within the report window");
+                let target = if use_first {
+                    &mut pair.first
+                } else {
+                    &mut pair.second
+                };
+                add_amount(target, commodity, Decimal::parse_str(amount)?)
+            },
+        )?;
+        Ok((cashflow, wealth, opening))
     }
 
     pub fn top_expenses(
@@ -470,9 +572,14 @@ impl Store {
         operating_currency: &str,
         limit: usize,
     ) -> Result<ExpenseReport, StoreError> {
-        self.expense_report(date_from, date_to, operating_currency, limit, |account| {
-            account
-        })
+        self.expense_report(
+            date_from,
+            date_to,
+            operating_currency,
+            limit,
+            FlowSource::Units,
+            |account| account,
+        )
     }
 
     /// Rank top-level expense subtrees by their dated, exact operating-currency spend.
@@ -483,12 +590,64 @@ impl Store {
         operating_currency: &str,
         limit: usize,
     ) -> Result<ExpenseReport, StoreError> {
-        self.expense_report(date_from, date_to, operating_currency, limit, |account| {
-            account
-                .match_indices(':')
-                .nth(1)
-                .map_or(account, |(end, _)| &account[..end])
-        })
+        self.expense_report(
+            date_from,
+            date_to,
+            operating_currency,
+            limit,
+            FlowSource::Units,
+            top_category,
+        )
+    }
+
+    pub fn overview_expense_categories(
+        &self,
+        from: NaiveDate,
+        to: NaiveDate,
+        conversion: &ConversionMode,
+        limit: usize,
+    ) -> Result<Vec<OverviewExpense>, StoreError> {
+        if let Some(quote) = conversion_quote(conversion) {
+            let report = self.expense_report(
+                from,
+                to,
+                quote,
+                limit,
+                flow_source(conversion),
+                top_category,
+            )?;
+            return Ok(report
+                .rows
+                .into_iter()
+                .map(|row| OverviewExpense {
+                    account: row.account,
+                    amount: Some(row.amount),
+                    units: None,
+                    unpriced_commodities: row.unpriced_commodities,
+                })
+                .collect());
+        }
+        let totals = self.expense_inventories(from, to, FlowSource::Units, top_category)?;
+        let mut rows = Vec::new();
+        for (account, monthly) in totals {
+            if rows.len() == limit {
+                break;
+            }
+            let mut units = Inventory::new();
+            for inventory in monthly.0.values() {
+                add_inventory(&mut units, inventory)?;
+            }
+            units.retain(|_, amount| !amount.is_zero());
+            if !units.is_empty() {
+                rows.push(OverviewExpense {
+                    account,
+                    amount: None,
+                    units: Some(units),
+                    unpriced_commodities: 0,
+                });
+            }
+        }
+        Ok(rows)
     }
 
     fn expense_report(
@@ -497,25 +656,11 @@ impl Store {
         date_to: NaiveDate,
         operating_currency: &str,
         limit: usize,
+        source: FlowSource,
         group: fn(&str) -> &str,
     ) -> Result<ExpenseReport, StoreError> {
         let started = Instant::now();
-        let mut totals = BTreeMap::<String, MonthlyInventory>::new();
-        self.visit_valued_flows(
-            Some(date_from),
-            date_to,
-            true,
-            |date, account, commodity, amount| {
-                if account_root(account) == "Expenses" {
-                    get_or_default(&mut totals, group(account)).record(
-                        date,
-                        commodity,
-                        Decimal::parse_str(amount)?,
-                    )?;
-                }
-                Ok(())
-            },
-        )?;
+        let totals = self.expense_inventories(date_from, date_to, source, group)?;
         let prices = self.rollup_prices(operating_currency, date_to)?;
         let valuation = Valuation::new(&prices, operating_currency, date_to);
         let mut all_unpriced = BTreeSet::new();
@@ -546,15 +691,62 @@ impl Store {
         })
     }
 
+    fn expense_inventories(
+        &self,
+        from: NaiveDate,
+        to: NaiveDate,
+        source: FlowSource,
+        group: fn(&str) -> &str,
+    ) -> Result<BTreeMap<String, MonthlyInventory>, StoreError> {
+        let mut totals = BTreeMap::<String, MonthlyInventory>::new();
+        self.visit_valued_flows_source(
+            Some(from),
+            to,
+            true,
+            source,
+            |date, account, commodity, amount| {
+                if account_root(account) == "Expenses" {
+                    get_or_default(&mut totals, group(account)).record(
+                        date,
+                        commodity,
+                        Decimal::parse_str(amount)?,
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(totals)
+    }
+
     /// Monthly budgets recur until replaced by a newer directive for the same account.
     pub fn budget_progress(
         &self,
         month: &str,
         operating_currency: &str,
     ) -> Result<BudgetReport, StoreError> {
+        self.build_budget_progress(
+            month_end(parse_month(month)?),
+            FlowSource::Units,
+            Some(operating_currency),
+        )
+    }
+
+    pub fn budget_progress_through(
+        &self,
+        date: NaiveDate,
+        conversion: &ConversionMode,
+    ) -> Result<BudgetReport, StoreError> {
+        self.build_budget_progress(date, flow_source(conversion), conversion_quote(conversion))
+    }
+
+    fn build_budget_progress(
+        &self,
+        date: NaiveDate,
+        source: FlowSource,
+        quote: Option<&str>,
+    ) -> Result<BudgetReport, StoreError> {
         let started = Instant::now();
-        let first = parse_month(month)?;
-        let date = month_end(first);
+        let first = month_start(date);
         let mut budgets = BTreeMap::<String, BudgetAccum>::new();
         {
             let mut stmt = self.conn.prepare_cached(
@@ -576,45 +768,80 @@ impl Store {
         }
         let mut rows = Vec::with_capacity(budgets.len());
         if !budgets.is_empty() {
-            self.visit_flows(Some(first), date, |_, account, commodity, amount| {
-                let mut ancestor = account;
-                let mut number = None;
-                loop {
-                    if let Some(budget) = budgets.get_mut(ancestor) {
-                        let amount = match number {
-                            Some(number) => number,
-                            None => {
-                                let parsed = Decimal::parse_str(amount)?;
-                                number = Some(parsed);
-                                parsed
-                            }
+            self.visit_flows_source(
+                Some(first),
+                date,
+                source,
+                |_, account, commodity, amount| {
+                    let mut ancestor = account;
+                    let mut number = None;
+                    loop {
+                        if let Some(budget) = budgets.get_mut(ancestor) {
+                            let amount = match number {
+                                Some(number) => number,
+                                None => {
+                                    let parsed = Decimal::parse_str(amount)?;
+                                    number = Some(parsed);
+                                    parsed
+                                }
+                            };
+                            add_amount(&mut budget.actual, commodity, amount)?;
+                        }
+                        let Some((parent, _)) = ancestor.rsplit_once(':') else {
+                            break;
                         };
-                        add_amount(&mut budget.actual, commodity, amount)?;
+                        ancestor = parent;
                     }
-                    let Some((parent, _)) = ancestor.rsplit_once(':') else {
-                        break;
-                    };
-                    ancestor = parent;
-                }
-                Ok(())
-            })?;
-            let prices = self.rollup_prices(operating_currency, date)?;
-            let valuation = Valuation::new(&prices, operating_currency, date);
+                    Ok(())
+                },
+            )?;
+            let prices = quote
+                .map(|quote| {
+                    self.rollup_prices(quote, date)
+                        .map(|prices| (prices, quote))
+                })
+                .transpose()?;
+            let valuation = prices
+                .as_ref()
+                .map(|(prices, quote)| Valuation::new(prices, quote, date));
             for (account, mut budget) in budgets {
                 budget.actual.retain(|_, amount| !amount.is_zero());
-                let mut unpriced = BTreeSet::new();
-                let actual_value = valuation.subtotal(&budget.actual, &mut unpriced)?;
-                let actual_unpriced = unpriced.len();
-                let target_value =
-                    valuation.convert(budget.target.number, &budget.target.commodity)?;
-                if target_value.is_none() {
-                    unpriced.insert(&budget.target.commodity);
-                }
+                let (actual_value, actual_unpriced, target_value, unpriced_commodities) =
+                    match &valuation {
+                        Some(valuation) => {
+                            let mut unpriced = BTreeSet::new();
+                            let actual = valuation.subtotal(&budget.actual, &mut unpriced)?;
+                            let actual_unpriced = unpriced.len();
+                            let target = valuation
+                                .convert(budget.target.number, &budget.target.commodity)?;
+                            if target.is_none() {
+                                unpriced.insert(&budget.target.commodity);
+                            }
+                            (actual, actual_unpriced, target, unpriced.len())
+                        }
+                        None => {
+                            let actual = budget
+                                .actual
+                                .get(&budget.target.commodity)
+                                .copied()
+                                .unwrap_or_default();
+                            let incomparable = budget
+                                .actual
+                                .keys()
+                                .filter(|commodity| *commodity != &budget.target.commodity)
+                                .count();
+                            (
+                                actual,
+                                incomparable,
+                                Some(budget.target.number),
+                                incomparable,
+                            )
+                        }
+                    };
                 let remaining = target_value
                     .filter(|_| actual_unpriced == 0)
                     .map(|target| target.checked_sub(actual_value))
                     .transpose()?;
-                let unpriced_commodities = unpriced.len();
                 rows.push(BudgetRow {
                     account,
                     target: budget.target,
@@ -630,7 +857,7 @@ impl Store {
             }
         }
         Ok(BudgetReport {
-            month: month.to_owned(),
+            month: month_key(first),
             date,
             rows,
             elapsed_us: elapsed_us(started),
@@ -725,13 +952,7 @@ impl Store {
                     accum.current[slot].record(date, commodity, amount)?;
                 }
             }
-            tree_rows = fold_multi_year_nodes(
-                accounts,
-                &active_years,
-                conversion,
-                &prices,
-                quote,
-            )?;
+            tree_rows = fold_multi_year_nodes(accounts, &active_years, conversion, &prices, quote)?;
         } else {
             let mut accounts = BTreeMap::<String, MultiYearAccum<Inventory>>::new();
             let to_month = format!("{max_year:04}-12");
@@ -760,13 +981,7 @@ impl Store {
                     }
                 }
             }
-            tree_rows = fold_multi_year_nodes(
-                accounts,
-                &active_years,
-                conversion,
-                &prices,
-                quote,
-            )?;
+            tree_rows = fold_multi_year_nodes(accounts, &active_years, conversion, &prices, quote)?;
         }
 
         let drivers = if active_years.len() >= 2 {
@@ -821,11 +1036,7 @@ impl Store {
                     let parsed = Decimal::parse_str(amount)?;
                     let category = top_category(account);
                     get_or_default(&mut income_groups, category).record(date, commodity, parsed)?;
-                    let sub_category = account
-                        .split(':')
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(":");
+                    let sub_category = account.split(':').take(3).collect::<Vec<_>>().join(":");
                     get_or_default(&mut income_subgroups, &sub_category)
                         .record(date, commodity, parsed)?;
                     income_total_inv.record(date, commodity, parsed)?;
@@ -917,8 +1128,11 @@ impl Store {
             node.descendants.absorb(node.current)?;
             let mut unpriced = BTreeSet::new();
             let value = node.descendants.subtotal(&valuation, &mut unpriced)?;
-            node.children
-                .sort_unstable_by(|a, b| b.value.cmp(&a.value).then_with(|| a.account.cmp(&b.account)));
+            node.children.sort_unstable_by(|a, b| {
+                b.value
+                    .cmp(&a.value)
+                    .then_with(|| a.account.cmp(&b.account))
+            });
             let label = account
                 .rsplit(':')
                 .next()
@@ -1032,10 +1246,8 @@ impl Store {
                         number: amount_num,
                         commodity: commodity.to_owned(),
                     };
-                    let cost: Option<CostSpec> = cost_json
-                        .as_deref()
-                        .map(serde_json::from_str)
-                        .transpose()?;
+                    let cost: Option<CostSpec> =
+                        cost_json.as_deref().map(serde_json::from_str).transpose()?;
                     let (cost_num, cost_ccy) = posting_cost_amount(&units, cost.as_ref())?;
                     let pricing_date = if period_only {
                         month_end(date)
@@ -1151,15 +1363,6 @@ impl Store {
         })
     }
 
-    fn visit_flows(
-        &self,
-        from: Option<NaiveDate>,
-        to: NaiveDate,
-        visit: impl FnMut(&str, &str, &str, &str) -> Result<(), StoreError>,
-    ) -> Result<(), StoreError> {
-        self.visit_flows_source(from, to, FlowSource::Units, visit)
-    }
-
     fn visit_flows_source(
         &self,
         from: Option<NaiveDate>,
@@ -1268,6 +1471,60 @@ enum FlowSource {
     Cost,
 }
 
+type MonthlyPairs = BTreeMap<String, (NaiveDate, Pair)>;
+
+fn flow_source(conversion: &ConversionMode) -> FlowSource {
+    match conversion {
+        ConversionMode::AtCost(_) => FlowSource::Cost,
+        ConversionMode::Market(_) | ConversionMode::Units => FlowSource::Units,
+    }
+}
+
+fn conversion_quote(conversion: &ConversionMode) -> Option<&str> {
+    match conversion {
+        ConversionMode::Market(quote) | ConversionMode::AtCost(quote) => Some(quote),
+        ConversionMode::Units => None,
+    }
+}
+
+fn add_pair(target: &mut Pair, source: &Pair) -> Result<(), StoreError> {
+    add_inventory(&mut target.first, &source.first)?;
+    add_inventory(&mut target.second, &source.second)
+}
+
+fn priced_overview(
+    pair: &Pair,
+    valuation: &Valuation<'_>,
+    cashflow: bool,
+) -> Result<(Decimal, Decimal, Decimal, usize), StoreError> {
+    let mut missing = BTreeSet::new();
+    let mut first = valuation.subtotal(&pair.first, &mut missing)?;
+    let mut second = valuation.subtotal(&pair.second, &mut missing)?;
+    if cashflow {
+        first = first.checked_neg()?;
+    } else {
+        second = second.checked_neg()?;
+    }
+    Ok((first, second, first.checked_sub(second)?, missing.len()))
+}
+
+fn signed_inventory(inventory: &Inventory, negate: bool) -> Result<Inventory, StoreError> {
+    inventory
+        .iter()
+        .filter(|(_, amount)| !amount.is_zero())
+        .map(|(commodity, &amount)| {
+            Ok((
+                commodity.clone(),
+                if negate {
+                    amount.checked_neg()?
+                } else {
+                    amount
+                },
+            ))
+        })
+        .collect()
+}
+
 pub(crate) struct Valuation<'a> {
     prices: &'a PriceMap,
     quote: &'a str,
@@ -1371,7 +1628,8 @@ trait AccountInventory: Default {
     fn add_units(&mut self, other: &Self) -> Result<(), StoreError>;
     fn has_units(&self) -> bool;
     fn balances(&self, valuation: &Valuation<'_>) -> Result<Balances, StoreError>;
-    fn balances_with_mode(&self, valuation: Option<&Valuation<'_>>) -> Result<Balances, StoreError>;
+    fn balances_with_mode(&self, valuation: Option<&Valuation<'_>>)
+    -> Result<Balances, StoreError>;
 
     fn absorb(&mut self, other: Self) -> Result<(), StoreError> {
         if self.has_units() {
@@ -1402,7 +1660,10 @@ impl AccountInventory for Inventory {
         valuation.balances(self.clone())
     }
 
-    fn balances_with_mode(&self, valuation: Option<&Valuation<'_>>) -> Result<Balances, StoreError> {
+    fn balances_with_mode(
+        &self,
+        valuation: Option<&Valuation<'_>>,
+    ) -> Result<Balances, StoreError> {
         match valuation {
             Some(valuation) => self.balances(valuation),
             None => Ok(native_units_balances(self.clone())),
@@ -1469,7 +1730,10 @@ impl AccountInventory for MonthlyInventory {
         })
     }
 
-    fn balances_with_mode(&self, valuation: Option<&Valuation<'_>>) -> Result<Balances, StoreError> {
+    fn balances_with_mode(
+        &self,
+        valuation: Option<&Valuation<'_>>,
+    ) -> Result<Balances, StoreError> {
         match valuation {
             Some(valuation) => self.balances(valuation),
             None => {

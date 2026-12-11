@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, VecDeque};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -221,22 +222,62 @@ impl Store {
         if ids.is_empty() {
             return Ok(Timed::new(Vec::new(), started));
         }
-        let mut query = JournalSql {
-            sql: format!(
-                "SELECT {JOURNAL_COLUMNS}, leg.account, leg.amount, leg.commodity
-                 FROM json_each(?) j CROSS JOIN txns t ON t.id = j.value
-                 LEFT JOIN postings leg ON leg.txn_id = t.id AND leg.posting_order = (
-                     SELECT p.posting_order FROM postings p
-                     WHERE p.txn_id = t.id AND p.amount IS NOT NULL"
-            ),
+        let sql = format!(
+            "SELECT {JOURNAL_COLUMNS}, leg.account, leg.amount, leg.commodity
+                          FROM json_each(?) j CROSS JOIN txns t ON t.id = j.value"
+        );
+        let query = JournalSql {
+            sql,
             args: vec![serde_json::to_string(ids)?.into()],
         };
+        let rows = self.display_rows(query, filter, " ORDER BY j.key")?;
+        Ok(Timed::new(rows, started))
+    }
+
+    /// Paginates in SQLite before loading the display projection.
+    pub fn query_journal_display_page(
+        &self,
+        filter: &JournalFilter,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Timed<Vec<JournalDisplayRow>>, StoreError> {
+        let started = Instant::now();
+        let mut ids = JournalSql::new("t.id", filter);
+        ids.sql.push_str(JOURNAL_ORDER);
+        let sql = format!(
+            "WITH page AS ({} LIMIT ? OFFSET ?)
+             SELECT {JOURNAL_COLUMNS}, leg.account, leg.amount, leg.commodity
+             FROM page CROSS JOIN txns t ON t.id = page.id",
+            ids.sql,
+        );
+        ids.args
+            .extend([sql_size(limit).into(), sql_size(offset).into()]);
+        let query = JournalSql {
+            sql,
+            args: ids.args,
+        };
+        let rows = self.display_rows(query, filter, JOURNAL_ORDER)?;
+        Ok(Timed::new(rows, started))
+    }
+
+    fn display_rows(
+        &self,
+        mut query: JournalSql,
+        filter: &JournalFilter,
+        order: &str,
+    ) -> Result<Vec<JournalDisplayRow>, StoreError> {
+        query.sql.push_str(
+            " LEFT JOIN postings leg ON leg.txn_id = t.id AND leg.posting_order = (
+                SELECT p.posting_order FROM postings p
+                WHERE p.txn_id = t.id AND p.amount IS NOT NULL",
+        );
         query.bind_posting_filter(filter);
         query.sql.push_str(
             " ORDER BY CASE WHEN p.account >= 'Assets:' AND p.account < 'Assets;'
                                   OR p.account >= 'Liabilities:' AND p.account < 'Liabilities;'
-                             THEN 0 ELSE 1 END, p.posting_order LIMIT 1) ORDER BY j.key",
+                             THEN 0 ELSE 1 END, p.posting_order LIMIT 1)",
         );
+        query.sql.push_str(order);
         let mut stmt = self.conn.prepare_cached(&query.sql)?;
         let rows = stmt
             .query_map(params_from_iter(&query.args), |row| {
@@ -254,7 +295,7 @@ impl Store {
                 })
             })?
             .collect::<Result<_, _>>()?;
-        Ok(Timed::new(rows, started))
+        Ok(rows)
     }
 
     pub fn journal_cache(
@@ -364,6 +405,44 @@ impl Store {
         date_to: NaiveDate,
         operating_currency: &str,
     ) -> Result<AccountJournalTimeline, StoreError> {
+        self.account_journal_timeline_slice(
+            account_prefix,
+            date_from,
+            date_to,
+            operating_currency,
+            0..usize::MAX,
+        )
+        .map(|(timeline, _)| timeline)
+    }
+
+    /// Computes the complete account summary and running balance while
+    /// materializing transaction and assertion details only for the requested page.
+    pub fn account_journal_timeline_page(
+        &self,
+        account_prefix: &str,
+        date_from: NaiveDate,
+        date_to: NaiveDate,
+        operating_currency: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(AccountJournalTimeline, usize), StoreError> {
+        self.account_journal_timeline_slice(
+            account_prefix,
+            date_from,
+            date_to,
+            operating_currency,
+            offset..offset.saturating_add(limit),
+        )
+    }
+
+    fn account_journal_timeline_slice(
+        &self,
+        account_prefix: &str,
+        date_from: NaiveDate,
+        date_to: NaiveDate,
+        operating_currency: &str,
+        selected: Range<usize>,
+    ) -> Result<(AccountJournalTimeline, usize), StoreError> {
         let started = Instant::now();
         validate_window(date_from, date_to)?;
 
@@ -386,9 +465,10 @@ impl Store {
             let mut stmt = self.conn.prepare_cached(sql)?;
             let mut rows = stmt.query(params![account_prefix, prefix_lo, prefix_hi, to_month])?;
             while let Some(row) = rows.next()? {
-                let commodity = row.get_ref(0)?.as_str().map_err(|e| {
-                    conversion_error(0, Type::Text, e)
-                })?;
+                let commodity = row
+                    .get_ref(0)?
+                    .as_str()
+                    .map_err(|e| conversion_error(0, Type::Text, e))?;
                 let amount = read_text(row, 1, Decimal::parse_str)?;
                 add_amount(&mut opening_units, commodity, amount)?;
             }
@@ -408,9 +488,10 @@ impl Store {
                     prior_end.to_string(),
                 ])?;
                 while let Some(row) = rows.next()? {
-                    let commodity = row.get_ref(0)?.as_str().map_err(|e| {
-                        conversion_error(0, Type::Text, e)
-                    })?;
+                    let commodity = row
+                        .get_ref(0)?
+                        .as_str()
+                        .map_err(|e| conversion_error(0, Type::Text, e))?;
                     let amount = read_text(row, 1, Decimal::parse_str)?;
                     add_amount(&mut opening_units, commodity, amount)?;
                 }
@@ -418,10 +499,62 @@ impl Store {
         }
         opening_units.retain(|_, amount| !amount.is_zero());
         let opening_date = date_from.pred_opt().unwrap_or(date_from);
-        let opening_balance =
-            Valuation::new(&prices, operating_currency, opening_date).balances(opening_units.clone())?;
+        let opening_balance = Valuation::new(&prices, operating_currency, opening_date)
+            .balances(opening_units.clone())?;
 
-        // 2. Chronological transactions in [date_from, date_to] touching `account_prefix`.
+        // Balance assertions are ordered before any transactions on the same day.
+        // Read their keys separately so only checkpoints on this page are decoded.
+        let from_key = date_from.to_string();
+        let to_key = date_to.to_string();
+        let mut checkpoint_index = self.conn.prepare_cached(
+            "SELECT date, rowid FROM balances
+             WHERE (account = ?1 OR (account >= ?2 AND account < ?3))
+               AND date >= ?4 AND date <= ?5
+             ORDER BY date, entry_order, rowid",
+        )?;
+        let mut checkpoint_rows = checkpoint_index.query_map(
+            params![account_prefix, prefix_lo, prefix_hi, from_key, to_key],
+            |row| Ok((row.get::<_, NaiveDate>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        let mut next_checkpoint = checkpoint_rows.next().transpose()?;
+        let mut checkpoint_detail = self.conn.prepare_cached(
+            "SELECT date, account, commodity, expected, actual, delta, passed, entry_order, data
+             FROM balances WHERE rowid = ?1",
+        )?;
+        let mut items = Vec::new();
+        let mut total_items = 0;
+        let mut append_checkpoints =
+            |through: NaiveDate, items: &mut Vec<AccountTimelineItem>, total: &mut usize| {
+                while let Some((date, id)) = next_checkpoint.filter(|(date, _)| *date <= through) {
+                    if selected.contains(total) {
+                        let checkpoint = checkpoint_detail.query_row([id], |row| {
+                            let balance: Balance = read_json(row, 8)?;
+                            Ok(BalanceCheckpoint {
+                                date,
+                                account: row.get(1)?,
+                                expected: Amount {
+                                    number: read_text(row, 3, Decimal::parse_str)?,
+                                    commodity: row.get(2)?,
+                                },
+                                actual: read_optional(row, 4, |r, idx| {
+                                    read_text(r, idx, Decimal::parse_str)
+                                })?,
+                                delta: read_optional(row, 5, |r, idx| {
+                                    read_text(r, idx, Decimal::parse_str)
+                                })?,
+                                passed: row.get(6)?,
+                                entry_order: row.get(7)?,
+                                source_span: balance.span,
+                            })
+                        })?;
+                        items.push(AccountTimelineItem::Balance(checkpoint));
+                    }
+                    *total += 1;
+                    next_checkpoint = checkpoint_rows.next().transpose()?;
+                }
+                Ok::<_, StoreError>(())
+            };
+
         #[derive(Default)]
         struct MonthAccum {
             inflow: Decimal,
@@ -429,170 +562,133 @@ impl Store {
             units_delta: Inventory,
         }
         let mut buckets = month_buckets::<MonthAccum>(date_from, date_to)?;
+        let single_month = buckets.len() == 1;
+        let mut daily: Vec<BalanceSparklinePoint> = Vec::new();
         let mut running_units = opening_units.clone();
-        let mut txns: Vec<AccountTimelineTxn> = Vec::new();
-        {
-            let mut stmt = self.conn.prepare_cached(&format!(
-                "SELECT {JOURNAL_COLUMNS}, p.account, p.commodity, p.amount
-                 FROM postings p
-                 JOIN txns t ON t.id = p.txn_id
-                 WHERE (p.account = ?1 OR (p.account >= ?2 AND p.account < ?3))
-                   AND t.date >= ?4 AND t.date <= ?5
-                 ORDER BY t.date ASC, t.entry_order ASC, t.id ASC, p.posting_order ASC"
-            ))?;
-            let mut rows = stmt.query(params![
-                account_prefix,
-                prefix_lo,
-                prefix_hi,
-                date_from.to_string(),
-                date_to.to_string(),
-            ])?;
-
-            let mut current_row: Option<JournalRow> = None;
-            let mut current_postings: Vec<(String, Amount)> = Vec::new();
-            let mut current_delta_units = Inventory::new();
-
-            let flush_txn = |row: JournalRow,
-                             postings: Vec<(String, Amount)>,
-                             delta_units: Inventory,
-                             running_units: &mut Inventory,
-                             buckets: &mut std::collections::BTreeMap<String, (NaiveDate, MonthAccum)>,
-                             out: &mut Vec<AccountTimelineTxn>|
-             -> Result<(), StoreError> {
-                add_inventory(running_units, &delta_units)?;
-                let valuation = Valuation::new(&prices, operating_currency, row.date);
-                let delta = valuation.balances(delta_units.clone())?;
-                let running_balance = valuation.balances(running_units.clone())?;
-
-                let mkey = month_key(row.date);
-                if let Some((_, accum)) = buckets.get_mut(&mkey) {
-                    add_inventory(&mut accum.units_delta, &delta_units)?;
-                    if delta.value > Decimal::ZERO {
-                        accum.inflow = accum.inflow.checked_add(delta.value)?;
-                    } else if delta.value < Decimal::ZERO {
-                        accum.outflow = accum.outflow.checked_add(delta.value.checked_neg()?)?;
+        let mut txn_stmt = self.conn.prepare_cached(
+            "SELECT t.id, t.date, p.account, p.commodity, p.amount
+             FROM postings p
+             JOIN txns t ON t.id = p.txn_id
+             WHERE (p.account = ?1 OR (p.account >= ?2 AND p.account < ?3))
+               AND t.date >= ?4 AND t.date <= ?5
+             ORDER BY t.date ASC, t.entry_order ASC, t.id ASC, p.posting_order ASC",
+        )?;
+        let mut txn_detail = self.conn.prepare_cached(&format!(
+            "SELECT {JOURNAL_COLUMNS} FROM txns t WHERE t.id = ?1"
+        ))?;
+        let mut txn_rows = txn_stmt.query(params![
+            account_prefix,
+            prefix_lo,
+            prefix_hi,
+            from_key,
+            to_key
+        ])?;
+        let mut next = txn_rows.next()?;
+        while let Some(first) = next.take() {
+            let id: i64 = first.get(0)?;
+            let date: NaiveDate = first.get(1)?;
+            append_checkpoints(date, &mut items, &mut total_items)?;
+            let detail = selected
+                .contains(&total_items)
+                .then(|| txn_detail.query_row([id], read_journal_row))
+                .transpose()?;
+            total_items += 1;
+            let mut postings = Vec::new();
+            let mut delta_units = Inventory::new();
+            let mut row = first;
+            loop {
+                if !matches!(row.get_ref(3)?, ValueRef::Null) {
+                    let commodity = row
+                        .get_ref(3)?
+                        .as_str()
+                        .map_err(|err| conversion_error(3, Type::Text, err))?;
+                    let number = read_text(row, 4, Decimal::parse_str)?;
+                    add_amount(&mut delta_units, commodity, number)?;
+                    if detail.is_some() {
+                        postings.push((
+                            row.get(2)?,
+                            Amount {
+                                number,
+                                commodity: commodity.to_owned(),
+                            },
+                        ));
                     }
                 }
-
-                out.push(AccountTimelineTxn {
-                    transaction: row,
-                    postings,
-                    delta,
-                    running_balance,
-                });
-                Ok(())
-            };
-
-            while let Some(row) = rows.next()? {
-                let txn_id: i64 = row.get(0)?;
-                if let Some(prev) = current_row.as_ref()
-                    && prev.id != txn_id
-                {
-                    let finished_row = current_row.take().expect("current row set");
-                    let finished_postings = std::mem::take(&mut current_postings);
-                    let finished_delta = std::mem::take(&mut current_delta_units);
-                    flush_txn(
-                        finished_row,
-                        finished_postings,
-                        finished_delta,
-                        &mut running_units,
-                        &mut buckets,
-                        &mut txns,
-                    )?;
+                next = txn_rows.next()?;
+                if next.as_ref().map(|row| row.get::<_, i64>(0)).transpose()? != Some(id) {
+                    break;
                 }
-                if current_row.is_none() {
-                    current_row = Some(read_journal_row(row)?);
-                }
-                let account: String = row.get(9)?;
-                if let Some(commodity) = row.get::<_, Option<String>>(10)? {
-                    let number = read_text(row, 11, Decimal::parse_str)?;
-                    add_amount(&mut current_delta_units, &commodity, number)?;
-                    current_postings.push((account, Amount { number, commodity }));
-                }
+                row = next.take().expect("matching transaction row");
             }
-            if let Some(finished_row) = current_row.take() {
-                flush_txn(
-                    finished_row,
-                    current_postings,
-                    current_delta_units,
-                    &mut running_units,
-                    &mut buckets,
-                    &mut txns,
-                )?;
-            }
-        }
 
-        // 3. Inline Balance assertion checkpoints in [date_from, date_to].
-        let mut checkpoints: Vec<BalanceCheckpoint> = Vec::new();
-        {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT date, account, commodity, expected, actual, delta, passed, entry_order, data
-                 FROM balances
-                 WHERE (account = ?1 OR (account >= ?2 AND account < ?3))
-                   AND date >= ?4 AND date <= ?5
-                 ORDER BY date ASC, entry_order ASC",
-            )?;
-            let mut rows = stmt.query(params![
-                account_prefix,
-                prefix_lo,
-                prefix_hi,
-                date_from.to_string(),
-                date_to.to_string(),
-            ])?;
-            while let Some(row) = rows.next()? {
-                let balance_entry: Balance = read_json(row, 8)?;
-                let commodity: String = row.get(2)?;
-                let expected_num = read_text(row, 3, Decimal::parse_str)?;
-                let actual = read_optional(row, 4, |r, idx| read_text(r, idx, Decimal::parse_str))?;
-                let delta = read_optional(row, 5, |r, idx| read_text(r, idx, Decimal::parse_str))?;
-                let passed: Option<bool> = row.get(6)?;
-                checkpoints.push(BalanceCheckpoint {
-                    date: row.get(0)?,
-                    account: row.get(1)?,
-                    expected: Amount {
-                        number: expected_num,
-                        commodity,
-                    },
-                    actual,
-                    delta,
-                    passed,
-                    entry_order: row.get(7)?,
-                    source_span: balance_entry.span,
-                });
+            add_inventory(&mut running_units, &delta_units)?;
+            let val = Valuation::new(&prices, operating_currency, date);
+            let mut missing = BTreeSet::new();
+            let delta_value = val.subtotal(&delta_units, &mut missing)?;
+            let delta_unpriced = missing.len();
+            let month = month_key(date);
+            let (_, accum) = buckets
+                .get_mut(&month)
+                .expect("transaction month is within window");
+            add_inventory(&mut accum.units_delta, &delta_units)?;
+            if delta_value > Decimal::ZERO {
+                accum.inflow = accum.inflow.checked_add(delta_value)?;
+            } else if delta_value < Decimal::ZERO {
+                accum.outflow = accum.outflow.checked_add(delta_value.checked_neg()?)?;
             }
-        }
 
-        // 4. Merge checkpoints (start-of-day) and transactions in chronological order.
-        let mut items = Vec::with_capacity(txns.len() + checkpoints.len());
-        let mut txn_iter = txns.into_iter().peekable();
-        let mut bal_iter = checkpoints.into_iter().peekable();
-        loop {
-            match (bal_iter.peek(), txn_iter.peek()) {
-                (Some(bal), Some(txn)) => {
-                    if bal.date <= txn.transaction.date {
-                        items.push(AccountTimelineItem::Balance(bal_iter.next().unwrap()));
+            let mut missing = BTreeSet::new();
+            if single_month || detail.is_some() {
+                let balance = val.subtotal(&running_units, &mut missing)?;
+                if single_month {
+                    let point = BalanceSparklinePoint {
+                        date,
+                        balance,
+                        unpriced_commodities: missing.len(),
+                    };
+                    if let Some(last) = daily.last_mut()
+                        && last.date == date
+                    {
+                        *last = point;
                     } else {
-                        items.push(AccountTimelineItem::Transaction(txn_iter.next().unwrap()));
+                        daily.push(point);
                     }
                 }
-                (Some(_), None) => {
-                    items.push(AccountTimelineItem::Balance(bal_iter.next().unwrap()));
+                if let Some(transaction) = detail {
+                    delta_units.retain(|_, amount| !amount.is_zero());
+                    let units = running_units
+                        .iter()
+                        .filter(|(_, amount)| !amount.is_zero())
+                        .map(|(commodity, &amount)| (commodity.clone(), amount))
+                        .collect();
+                    items.push(AccountTimelineItem::Transaction(AccountTimelineTxn {
+                        transaction,
+                        postings,
+                        delta: Balances {
+                            units: delta_units,
+                            value: delta_value,
+                            unpriced_commodities: delta_unpriced,
+                        },
+                        running_balance: Balances {
+                            units,
+                            value: balance,
+                            unpriced_commodities: missing.len(),
+                        },
+                    }));
                 }
-                (None, Some(_)) => {
-                    items.push(AccountTimelineItem::Transaction(txn_iter.next().unwrap()));
-                }
-                (None, None) => break,
             }
         }
+        append_checkpoints(date_to, &mut items, &mut total_items)?;
 
-        // 5. Build AccountMiniSummary (opening, closing, net_change, monthly_buckets, sparkline).
+        // The summary always covers the entire requested date range, not the page.
         let closing_balance =
             Valuation::new(&prices, operating_currency, date_to).balances(running_units.clone())?;
         let mut net_units = running_units.clone();
         for (commodity, &open_amt) in &opening_units {
             add_amount(&mut net_units, commodity, open_amt.checked_neg()?)?;
         }
-        let net_change = Valuation::new(&prices, operating_currency, date_to).balances(net_units)?;
+        let net_change =
+            Valuation::new(&prices, operating_currency, date_to).balances(net_units)?;
         let value_delta = (opening_balance.unpriced_commodities == 0
             && closing_balance.unpriced_commodities == 0)
             .then(|| closing_balance.value.checked_sub(opening_balance.value))
@@ -627,24 +723,7 @@ impl Store {
                 })
                 .collect()
         } else {
-            // Single-month window: build daily closing points from transactions + endpoint.
-            let mut daily: Vec<BalanceSparklinePoint> = Vec::new();
-            for item in &items {
-                if let AccountTimelineItem::Transaction(txn) = item {
-                    let pt = BalanceSparklinePoint {
-                        date: txn.transaction.date,
-                        balance: txn.running_balance.value,
-                        unpriced_commodities: txn.running_balance.unpriced_commodities,
-                    };
-                    if let Some(last) = daily.last_mut()
-                        && last.date == pt.date
-                    {
-                        *last = pt;
-                    } else {
-                        daily.push(pt);
-                    }
-                }
-            }
+            // Single-month window: daily closing points plus the report endpoint.
             if daily.last().is_none_or(|last| last.date != date_to) {
                 daily.push(BalanceSparklinePoint {
                     date: date_to,
@@ -655,22 +734,25 @@ impl Store {
             daily
         };
 
-        Ok(AccountJournalTimeline {
-            account_prefix: account_prefix.to_owned(),
-            date_from,
-            date_to,
-            operating_currency: operating_currency.to_owned(),
-            items,
-            summary: AccountMiniSummary {
-                opening_balance,
-                closing_balance,
-                net_change,
-                value_delta,
-                monthly_buckets,
-                sparkline,
+        Ok((
+            AccountJournalTimeline {
+                account_prefix: account_prefix.to_owned(),
+                date_from,
+                date_to,
+                operating_currency: operating_currency.to_owned(),
+                items,
+                summary: AccountMiniSummary {
+                    opening_balance,
+                    closing_balance,
+                    net_change,
+                    value_delta,
+                    monthly_buckets,
+                    sparkline,
+                },
+                elapsed_us: elapsed_us(started),
             },
-            elapsed_us: elapsed_us(started),
-        })
+            total_items,
+        ))
     }
 
     fn journal_rows(&self, query: JournalSql) -> Result<Vec<JournalRow>, StoreError> {
@@ -1293,6 +1375,59 @@ mod tests {
         let (account, amount) = projected[0].posting.as_ref().unwrap();
         assert_eq!(account, "Expenses:Food:Groceries");
         assert_eq!(amount.number, "9007199254740992.02".parse().unwrap());
+        let paged = store
+            .query_journal_display_page(&strict, 1, 0)
+            .unwrap()
+            .value;
+        assert_eq!(paged, projected);
+        let next = store.query_journal_display_page(&all, 1, 1).unwrap().value;
+        assert_eq!(next, page[..1]);
+    }
+
+    #[test]
+    fn account_page_counts_same_day_assertions_before_postings_and_keeps_opening_balance() {
+        let mut ledger = openbeans_core::parse_text(
+            "ledger.beancount",
+            r#"
+2024-01-01 open Assets:Checking USD
+2024-01-01 open Equity:Opening USD
+2024-01-01 * "Opening"
+  Assets:Checking 100.01 USD
+  Equity:Opening -100.01 USD
+2024-02-01 balance Assets:Checking 100.01 USD
+2024-02-01 * "Deposit"
+  Assets:Checking 0.02 USD
+  Equity:Opening -0.02 USD
+2024-02-02 balance Assets:Checking 99.00 USD
+"#,
+        );
+        openbeans_core::book(&mut ledger);
+        let mut store = Store::open_in_memory().unwrap();
+        store.ingest(&ledger).unwrap();
+        let from = NaiveDate::from_ymd_opt(2024, 2, 1).unwrap();
+        let to = NaiveDate::from_ymd_opt(2024, 2, 2).unwrap();
+
+        let (page, count) = store
+            .account_journal_timeline_page("Assets:Checking", from, to, "USD", 2, 1)
+            .unwrap();
+        assert_eq!(count, 3);
+        let [
+            AccountTimelineItem::Transaction(txn),
+            AccountTimelineItem::Balance(assertion),
+        ] = page.items.as_slice()
+        else {
+            panic!(
+                "The page should start after the first assertion and include the failed assertion"
+            );
+        };
+        assert_eq!(txn.running_balance.value.to_string(), "100.03");
+        assert_eq!(assertion.passed, Some(false));
+        assert_eq!(page.summary.opening_balance.value.to_string(), "100.01");
+        assert_eq!(page.summary.closing_balance.value.to_string(), "100.03");
+        assert_eq!(
+            page.summary.sparkline.first().unwrap().balance.to_string(),
+            "100.03"
+        );
     }
 
     #[test]

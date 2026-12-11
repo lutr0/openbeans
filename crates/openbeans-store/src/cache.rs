@@ -116,9 +116,7 @@ impl IndexCache {
             .or_else(|| {
                 env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").join("openbeans"))
             })
-            .or_else(|| {
-                env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("openbeans"))
-            })
+            .or_else(|| env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("openbeans")))
             .unwrap_or_else(|| env::temp_dir().join("openbeans-cache"))
     }
 
@@ -572,7 +570,10 @@ impl Store {
 }
 
 fn recompute_month_flows_in_tx(db: &SqlTransaction<'_>, month: &str) -> Result<(), StoreError> {
-    db.execute("DELETE FROM monthly_account_flows WHERE month = ?1", [month])?;
+    db.execute(
+        "DELETE FROM monthly_account_flows WHERE month = ?1",
+        [month],
+    )?;
     db.execute(
         "DELETE FROM monthly_account_cost_flows WHERE month = ?1",
         [month],
@@ -601,10 +602,8 @@ fn recompute_month_flows_in_tx(db: &SqlTransaction<'_>, month: &str) -> Result<(
             *entry = entry.checked_add(number)?;
 
             let units = Amount { number, commodity };
-            let cost: Option<CostSpec> = cost_json
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()?;
+            let cost: Option<CostSpec> =
+                cost_json.as_deref().map(serde_json::from_str).transpose()?;
             let (cost_number, cost_commodity) = posting_cost_amount(&units, cost.as_ref())?;
             let cost_entry = cost_flows
                 .entry((account, cost_commodity.to_owned()))
@@ -679,12 +678,12 @@ fn try_open_cached(
     Ok(Some((store, meta)))
 }
 
-pub(crate) fn read_cached_root_in_tx(db: &SqlTransaction<'_>) -> Result<Option<PathBuf>, StoreError> {
-    db.query_row(
-        "SELECT root_path FROM cache_meta WHERE id = 1",
-        [],
-        |row| journal::read_source_path(row, 0),
-    )
+pub(crate) fn read_cached_root_in_tx(
+    db: &SqlTransaction<'_>,
+) -> Result<Option<PathBuf>, StoreError> {
+    db.query_row("SELECT root_path FROM cache_meta WHERE id = 1", [], |row| {
+        journal::read_source_path(row, 0)
+    })
     .optional()
     .map_err(StoreError::from)
 }
@@ -717,9 +716,8 @@ fn resolve_root_path(root: &Path) -> Result<PathBuf, StoreError> {
             root.display()
         )));
     }
-    Ok(fs::canonicalize(root).unwrap_or_else(|_| {
-        std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf())
-    }))
+    Ok(fs::canonicalize(root)
+        .unwrap_or_else(|_| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf())))
 }
 
 fn remove_db_files(db_path: &Path) {
@@ -793,7 +791,10 @@ pub(crate) fn txn_fingerprint(txn: &Transaction) -> [u8; 32] {
         hash_str(&mut hasher, k);
         hash_str(&mut hasher, v);
     }
-    hash_bytes(&mut hasher, journal::source_path_bytes(&txn.span.file).as_ref());
+    hash_bytes(
+        &mut hasher,
+        journal::source_path_bytes(&txn.span.file).as_ref(),
+    );
     hasher.update((txn.span.line as u64).to_le_bytes());
     hasher.update((txn.span.end_line as u64).to_le_bytes());
     hash_str(&mut hasher, &txn.span.raw_text);
@@ -1047,8 +1048,11 @@ mod tests {
         // Case 2: Corrupt meta_json
         {
             let conn = Connection::open(&db_path).unwrap();
-            conn.execute("UPDATE cache_meta SET meta_json = '{corrupt' WHERE id = 1", [])
-                .unwrap();
+            conn.execute(
+                "UPDATE cache_meta SET meta_json = '{corrupt' WHERE id = 1",
+                [],
+            )
+            .unwrap();
         }
         let recovered = Store::open_or_build_cached(&ledger_path, Some(&cache_dir)).unwrap();
         assert!(!recovered.metrics.cache_hit);

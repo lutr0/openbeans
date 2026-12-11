@@ -1,13 +1,15 @@
 use std::{
     hint::black_box,
+    path::Path,
     time::{Duration, Instant},
 };
 
-use chrono::{Datelike, NaiveDate};
+use anyhow::Context;
+use chrono::{Datelike, Local, NaiveDate};
 use openbeans_core::{AccountType, Amount, Decimal, Entry, Posting, SourceSpan, Transaction, book};
 use openbeans_store::{ConversionMode, JournalFilter, LedgerStore};
 
-use crate::dataset::{DEMO_CHECKING, Dataset, display_path, micros};
+const DEMO_CHECKING: &str = "Assets:US:Chase:Checking";
 
 fn warm<T, E>(mut run: impl FnMut() -> Result<T, E>) -> Result<u64, E> {
     for _ in 0..3 {
@@ -20,67 +22,74 @@ fn warm<T, E>(mut run: impl FnMut() -> Result<T, E>) -> Result<u64, E> {
         *sample = start.elapsed();
     }
     samples.sort_unstable();
-    Ok(micros(samples[samples.len() / 2]))
+    Ok(samples[samples.len() / 2]
+        .as_micros()
+        .try_into()
+        .unwrap_or(u64::MAX))
 }
 
-pub fn print(data: &mut Dataset) -> anyhow::Result<()> {
-    data.ensure_full_ledger();
-    let store = &data.store;
+pub fn bench(path: &Path) -> anyhow::Result<()> {
+    // Keep the measured cache and synthetic edits separate from the user's cache.
+    let cache_dir = tempfile::Builder::new()
+        .prefix("openbeans-bench-cache-")
+        .tempdir()?;
+    let cold = LedgerStore::open_or_build_cached(path, Some(cache_dir.path()))?;
+    let ledger = cold
+        .ledger
+        .context("Cold cache build did not return the ledger")?;
+    let mut store = cold.store;
+    let root = &cold.meta.root_path;
     let filter = JournalFilter::default();
-    let from = data.from;
-    let to = data.to;
+    let from = cold
+        .meta
+        .date_from
+        .unwrap_or_else(|| Local::now().date_naive());
+    let to = cold.meta.date_to.unwrap_or(from);
     let ytd_from = NaiveDate::from_ymd_opt(to.year(), 1, 1)
         .unwrap_or(from)
         .max(from);
-    let quote = data.currency.as_str();
-    let search = data
-        .ledger
+    let quote = if cold.meta.operating_currency.is_empty() {
+        "USD"
+    } else {
+        cold.meta.operating_currency.as_str()
+    };
+    let search = ledger
         .transactions()
         .filter_map(|txn| txn.payee.as_deref())
         .find(|payee| payee.chars().any(char::is_alphabetic))
         .unwrap_or("Assets");
-    let running_account = data
-        .ledger
+    let running_account = ledger
         .accounts
         .keys()
         .find(|acct| acct.as_str() == DEMO_CHECKING)
         .or_else(|| {
-            data.ledger
+            ledger
                 .accounts
                 .keys()
                 .find(|acct| acct.starts_with("Assets:Bank"))
         })
         .or_else(|| {
-            data.ledger
+            ledger
                 .accounts
                 .keys()
                 .find(|acct| acct.starts_with("Assets:"))
         })
         .map(String::as_str)
         .unwrap_or("Assets");
-    let expense_account = data
-        .ledger
+    let expense_account = ledger
         .accounts
         .keys()
         .find(|acct| acct.starts_with("Expenses:"))
         .map(String::as_str)
         .unwrap_or("Expenses:Misc");
 
-    // Measure persistent cache cold build, warm cached reopen, and 1-txn incremental save.
-    let cache_dir = tempfile::Builder::new()
-        .prefix("openbeans-bench-cache-")
-        .tempdir()?;
-    let cold_cached = LedgerStore::open_or_build_cached(&data.root, Some(cache_dir.path()))?;
-    let cold_total_us = cold_cached.elapsed_us;
-    let cold_metrics = cold_cached.metrics;
-    let mut cached_store = cold_cached.store;
     let warm_reopen_us = warm(|| {
-        let loaded = LedgerStore::open_or_build_cached(&data.root, Some(cache_dir.path()))?;
+        let loaded = LedgerStore::open_or_build_cached(root, Some(cache_dir.path()))?;
         anyhow::ensure!(loaded.metrics.cache_hit, "expected warm cache hit");
         Ok::<_, anyhow::Error>(loaded.meta.counts.total)
     })?;
 
-    let mut edited_ledger = data.ledger.clone();
+    let mut edited_ledger = ledger.clone();
     let next_order = edited_ledger
         .entries
         .iter()
@@ -91,7 +100,7 @@ pub fn print(data: &mut Dataset) -> anyhow::Result<()> {
     edited_ledger.entries.push(Entry::Transaction(Transaction {
         date: to,
         span: SourceSpan {
-            file: data.root.clone(),
+            file: root.clone(),
             line: 999_999,
             end_line: 1_000_001,
             raw_text: format!(
@@ -128,20 +137,23 @@ pub fn print(data: &mut Dataset) -> anyhow::Result<()> {
     let mut toggle = false;
     let incremental_save_us = warm(|| {
         toggle = !toggle;
-        let target = if toggle { &edited_ledger } else { &data.ledger };
-        let stats = cached_store.apply_incremental_update(target)?;
+        let target = if toggle { &edited_ledger } else { &ledger };
+        let stats = store.apply_incremental_update(target)?;
         anyhow::ensure!(stats.incremental, "expected incremental save");
         Ok::<_, anyhow::Error>(stats.delta_txns)
     })?;
+    if toggle {
+        store.apply_incremental_update(&ledger)?;
+    }
 
     let ids = store.fetch_txn_ids(&filter)?.value;
     let window = &ids[..ids.len().min(64)];
     let market_mode = ConversionMode::Market(quote.to_owned());
     let rows = [
-        ("Parse", cold_metrics.parse_us),
-        ("Book and validate", cold_metrics.book_us),
-        ("SQLite + FTS5 index", cold_metrics.index_us),
-        ("Cold cached build (total)", cold_total_us),
+        ("Parse", cold.metrics.parse_us),
+        ("Book and validate", cold.metrics.book_us),
+        ("SQLite + FTS5 index", cold.metrics.index_us),
+        ("Cold cached build (total)", cold.elapsed_us),
         ("Warm cached reopen", warm_reopen_us),
         ("Incremental save (1-txn edit)", incremental_save_us),
         (
@@ -194,9 +206,9 @@ pub fn print(data: &mut Dataset) -> anyhow::Result<()> {
     ];
     println!(
         "{}: {} entries | {} transactions | file-backed WAL | 31-sample warm medians",
-        display_path(&data.root),
-        data.ledger.counts.total,
-        data.ledger.counts.transaction
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        ledger.counts.total,
+        ledger.counts.transaction
     );
     println!("Omnibox search: {search:?} | Running balance account: {running_account}");
     println!("{:<34} {:>12}", "Operation", "Time (us)");

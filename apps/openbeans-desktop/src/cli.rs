@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, ensure};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
+use openbeans_cli::{LedgerArgs, ServeArgs, bench};
 
 use crate::{
-    benchmark,
     dataset::{Dataset, demo_path},
     native_app,
     scenes::SCENES,
@@ -27,21 +27,16 @@ impl Theme {
     }
 }
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     about = "Open a Beancount ledger in the native OpenBeans desktop",
-    version
+    version,
+    args_conflicts_with_subcommands = true,
+    disable_help_subcommand = true
 )]
 struct Cli {
-    /// A main .beancount or .bean file; includes are loaded automatically.
-    #[arg(value_name = "LEDGER", conflicts_with_all = ["file", "demo"])]
-    ledger: Option<PathBuf>,
-    /// Open a specific ledger instead of the demo.
-    #[arg(long, value_name = "LEDGER", conflicts_with = "demo")]
-    file: Option<PathBuf>,
-    /// Open the bundled fictional US household ledger (default).
-    #[arg(long)]
-    demo: bool,
+    #[command(flatten)]
+    ledger: LedgerArgs,
     /// Benchmark the loaded books and exit without opening a window.
     #[arg(long)]
     bench: bool,
@@ -75,6 +70,14 @@ struct Cli {
     /// Run headless with a realtime clock, including the file watcher.
     #[arg(long)]
     realtime: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve the ledger in a web browser without opening a desktop window.
+    Serve(ServeArgs),
 }
 
 impl Cli {
@@ -123,7 +126,7 @@ impl Cli {
     }
 
     fn ledger_path(&self) -> Result<std::borrow::Cow<'_, Path>> {
-        match self.file.as_deref().or(self.ledger.as_deref()) {
+        match self.ledger.path() {
             Some(path) => Ok(path.into()),
             None => Ok(demo_path()?.into()),
         }
@@ -132,11 +135,15 @@ impl Cli {
 
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
-    let args = cli.rune_args()?;
-    let mut data = Dataset::load(&cli.ledger_path()?)?;
-    if cli.bench {
-        return benchmark::print(&mut data);
+    if let Some(Command::Serve(args)) = cli.command {
+        return args.run();
     }
+    let args = cli.rune_args()?;
+    let path = cli.ledger_path()?;
+    if cli.bench {
+        return bench(&path);
+    }
+    let data = Dataset::load(&path)?;
     let headless = cli.snap.is_some() || cli.tree.is_some() || cli.script.is_some();
     let app = native_app(
         Beans::new(
@@ -197,5 +204,39 @@ mod tests {
         );
         assert!(Cli::try_parse_from(["openbeans", "some.bean", "--file", "other.bean"]).is_err());
         assert!(Cli::try_parse_from(["openbeans", "--file", "other.bean", "--demo"]).is_err());
+    }
+
+    #[test]
+    fn serve_has_its_own_flags_and_legacy_paths_keep_working() {
+        let parsed = Cli::try_parse_from([
+            "openbeans-desktop",
+            "serve",
+            "ledger.bean",
+            "--bind",
+            "127.0.0.1:0",
+            "--token-file",
+            "credentials.txt",
+            "--base-path",
+            "/books",
+            "--read-only",
+            "--no-watch",
+        ])
+        .unwrap();
+        assert!(matches!(parsed.command, Some(Command::Serve(_))));
+        for args in [
+            ["openbeans-desktop", "serve", "--snap"],
+            ["openbeans-desktop", "serve", "--bench"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err());
+        }
+        for args in [
+            ["openbeans-desktop", "--file", "serve"],
+            ["openbeans-desktop", "--", "serve"],
+            ["openbeans-desktop", "--bench", "serve"],
+        ] {
+            let parsed = Cli::try_parse_from(args).unwrap();
+            assert!(parsed.command.is_none());
+            assert_eq!(parsed.ledger_path().unwrap(), Path::new("serve"));
+        }
     }
 }

@@ -48,11 +48,7 @@ pub fn resolve_transaction_attachments(
     documents: &[DocumentDirective],
 ) -> Vec<AttachmentRef> {
     let canonical_root = fs::canonicalize(ledger_root).ok();
-    let txn_dir = txn
-        .span
-        .file
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty());
+    let txn_dir = txn.span.file.parent().filter(|p| !p.as_os_str().is_empty());
 
     let mut results = Vec::new();
     let mut seen: HashSet<(String, PathBuf, AttachmentStatus)> = HashSet::new();
@@ -88,11 +84,7 @@ pub fn resolve_transaction_attachments(
     for (idx, posting) in txn.postings.iter().enumerate() {
         for (key, value) in &posting.metadata {
             if is_attachment_metadata_key(key) {
-                push_candidate(
-                    value,
-                    format!("posting[{idx}].metadata.{key}"),
-                    txn_dir,
-                );
+                push_candidate(value, format!("posting[{idx}].metadata.{key}"), txn_dir);
             }
         }
     }
@@ -110,11 +102,7 @@ pub fn resolve_transaction_attachments(
                 .any(|doc_link| txn.links.iter().any(|txn_link| txn_link == doc_link));
 
         if matches_date_and_account || matches_link {
-            let doc_dir = doc
-                .span
-                .file
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty());
+            let doc_dir = doc.span.file.parent().filter(|p| !p.as_os_str().is_empty());
             push_candidate(&doc.filename, "document.directive".to_owned(), doc_dir);
         }
     }

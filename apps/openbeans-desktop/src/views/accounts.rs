@@ -2,7 +2,9 @@ use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use chrono::NaiveDate;
 use openbeans_core::{AccountType, Decimal};
-use openbeans_store::{AccountNode, Balances, ConversionMode, Inventory, MultiYearReport, MultiYearRow};
+use openbeans_store::{
+    AccountNode, Balances, ConversionMode, Inventory, MultiYearReport, MultiYearRow,
+};
 use rune::{Color, Cursor, El, GrowthSpec, TextEdit, col, el, icon, row, spacer};
 
 use crate::{
@@ -104,11 +106,7 @@ impl AccountsUi {
         self.tab = if income { Tab::Income } else { Tab::Balance };
         self.expansion[self.tab as usize] = Expansion::default();
         // Show each root's immediate children and one representative detail branch.
-        let branch = if income {
-            "Income:US"
-        } else {
-            "Assets:US"
-        };
+        let branch = if income { "Income:US" } else { "Assets:US" };
         self.expansion[self.tab as usize]
             .overrides
             .insert(branch.into(), true);
@@ -314,13 +312,7 @@ fn materialize(s: &Beans, from: NaiveDate, to: NaiveDate) -> Result<Rc<Visible>,
         .or_insert_with(|| {
             s.data
                 .store
-                .account_tree_with_mode(
-                    ui.tab.roots(),
-                    from,
-                    to,
-                    &s.conversion,
-                    ui.hide_inactive,
-                )
+                .account_tree_with_mode(ui.tab.roots(), from, to, &s.conversion, ui.hide_inactive)
                 .map(|report| Rc::new(Tree::new(report.roots, to)))
                 .map_err(|error| error.to_string())
         })
@@ -944,14 +936,7 @@ fn format_units_compact(inv: &Inventory) -> String {
     }
 }
 
-fn multi_year_view(
-    s: &Beans,
-    p: &Palette,
-    inset: f32,
-    usable: f32,
-    heading: El,
-    tabs: El,
-) -> El {
+fn multi_year_view(s: &Beans, p: &Palette, inset: f32, usable: f32, heading: El, tabs: El) -> El {
     let (report_res, version) = materialize_multi_year(s);
     let ui = &s.accounts;
     let currency = s.active_currency().to_owned();
@@ -1007,11 +992,7 @@ fn multi_year_view(
                 .gap(gap)
                 .center_y()
                 .border_sides(RULE, p.hairline)
-                .child(
-                    strong("ACCOUNT", 10.0, p.secondary)
-                        .grow(1.0)
-                        .min_w(0.0),
-                );
+                .child(strong("ACCOUNT", 10.0, p.secondary).grow(1.0).min_w(0.0));
             for &y in &report.years {
                 head = head.child(right(mono(y.to_string(), 10.5, p.secondary), year_w));
             }
@@ -1028,9 +1009,8 @@ fn multi_year_view(
             let selected_row = selected_acct
                 .as_deref()
                 .and_then(|acct| report.rows.iter().find(|r| r.account == acct));
-            let driver_panel = selected_row.map(|row_data| {
-                driver_payees_panel(p, row_data, &report.years, &currency)
-            });
+            let driver_panel = selected_row
+                .map(|row_data| driver_payees_panel(p, row_data, &report.years, &currency));
 
             let status = format!(
                 "{} accounts across {} years · {:.1} ms",
@@ -1070,22 +1050,12 @@ fn multi_year_view(
                     .virtual_rows::<Beans>(
                         indices.len(),
                         ROW_H,
-                        move |_, i| {
-                            Cow::Owned(report_keys.rows[indices_keys[i]].account.clone())
-                        },
+                        move |_, i| Cow::Owned(report_keys.rows[indices_keys[i]].account.clone()),
                         move |_, i| {
                             let row_data = &report_rows.rows[indices[i]];
                             let is_sel = sel.as_deref() == Some(row_data.account.as_str());
                             multi_year_row(
-                                row_data,
-                                &pal,
-                                pad,
-                                gap,
-                                year_w,
-                                delta_w,
-                                &ccy,
-                                units_mode,
-                                is_sel,
+                                row_data, &pal, pad, gap, year_w, delta_w, &ccy, units_mode, is_sel,
                             )
                         },
                     )
@@ -1261,12 +1231,7 @@ fn multi_year_row(
     line.child(delta_btn)
 }
 
-fn driver_payees_panel(
-    p: &Palette,
-    r: &MultiYearRow,
-    years: &[i32],
-    currency: &str,
-) -> El {
+fn driver_payees_panel(p: &Palette, r: &MultiYearRow, years: &[i32], currency: &str) -> El {
     let span_label = if years.len() >= 2 {
         format!("{} vs {}", years[years.len() - 2], years[years.len() - 1])
     } else {

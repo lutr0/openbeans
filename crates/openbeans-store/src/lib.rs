@@ -228,6 +228,19 @@ impl Store {
         Self::initialize(Connection::open(path)?)
     }
 
+    /// Pin a read-only WAL snapshot and return its cache generation. All queries
+    /// through the returned handle see that generation until the handle drops.
+    pub fn open_readonly_snapshot(path: impl AsRef<Path>) -> Result<(Self, String), StoreError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.execute_batch("BEGIN DEFERRED")?;
+        let hash = conn.query_row(
+            "SELECT manifest_hash FROM cache_meta WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((Self { conn }, hash))
+    }
+
     pub(crate) fn initialize(mut conn: Connection) -> Result<Self, StoreError> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;

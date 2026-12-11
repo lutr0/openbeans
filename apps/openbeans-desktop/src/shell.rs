@@ -571,10 +571,7 @@ pub fn header(s: &Beans, p: &Palette, width: f32) -> El {
     let is_units = matches!(s.conversion, ConversionMode::Units);
     let conv_px = if compact { 6.0 } else { 8.0 };
 
-    let conv_seg = |key: &'static str,
-                    label_str: String,
-                    tip: String,
-                    active: bool| {
+    let conv_seg = |key: &'static str, label_str: String, tip: String, active: bool| {
         let base = row()
             .key(key)
             .role("radio")

@@ -186,7 +186,12 @@ fn init_state(s: &mut Beans, restore_focus: Option<String>) {
 
     let mut payee_set = BTreeSet::new();
     for txn in s.data.ledger.transactions() {
-        if let Some(p) = txn.payee.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(p) = txn
+            .payee
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
             payee_set.insert(p.to_owned());
         }
     }
@@ -489,10 +494,7 @@ pub fn view(s: &Beans, p: &Palette, width: f32, height: f32) -> Vec<El> {
                 )),
         )
         .child(ui::badge(status_label.clone(), status_fg, status_bg))
-        .child(
-            ui::icon_btn(p, "qa-close", &icons::CLOSE, "Close (Esc)", false)
-                .on_press_tx(close),
-        );
+        .child(ui::icon_btn(p, "qa-close", &icons::CLOSE, "Close (Esc)", false).on_press_tx(close));
 
     // Row 1: Date | Flag (* / !) | Target file selector
     let flag_cleared = qa.flag != '!';
@@ -712,10 +714,15 @@ pub fn view(s: &Beans, p: &Palette, width: f32, height: f32) -> Vec<El> {
             .gap(8.0)
             .center_y()
             .child(
-                ui::field(p, acct_key, &leg.account, "Account (e.g. Expenses:Food:Groceries)")
-                    .label(format!("Posting {} account", idx + 1))
-                    .grow(1.0)
-                    .on_edit(move |s: &mut Beans| &mut s.quick_add.legs[idx].account),
+                ui::field(
+                    p,
+                    acct_key,
+                    &leg.account,
+                    "Account (e.g. Expenses:Food:Groceries)",
+                )
+                .label(format!("Posting {} account", idx + 1))
+                .grow(1.0)
+                .on_edit(move |s: &mut Beans| &mut s.quick_add.legs[idx].account),
             )
             .child(
                 ui::field(p, amt_key, &leg.amount, "Auto")
@@ -807,7 +814,10 @@ pub fn view(s: &Beans, p: &Palette, width: f32, height: f32) -> Vec<El> {
                 .child(ui::strong("Live .beancount Diff Preview", 12.0, p.ink))
                 .child(spacer())
                 .child(ui::mono(
-                    format!("sha256 verified | {}", display_rel_path(&s.data.root, &target_file)),
+                    format!(
+                        "sha256 verified | {}",
+                        display_rel_path(&s.data.root, &target_file)
+                    ),
                     10.5,
                     p.muted,
                 )),
@@ -845,11 +855,9 @@ pub fn view(s: &Beans, p: &Palette, width: f32, height: f32) -> Vec<El> {
         "Ctrl+Enter"
     };
     let save_btn = if can_save {
-        ui::primary_button(p, "qa-save", "Save to .beancount")
-            .on_press_tx(commit)
+        ui::primary_button(p, "qa-save", "Save to .beancount").on_press_tx(commit)
     } else {
-        ui::button(p, "qa-save-disabled", "Save to .beancount", false)
-            .opacity(0.5)
+        ui::button(p, "qa-save-disabled", "Save to .beancount", false).opacity(0.5)
     };
 
     let footer = row()

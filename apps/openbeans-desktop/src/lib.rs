@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-mod benchmark;
 mod charts;
 mod cli;
 mod dataset;
