@@ -79,6 +79,73 @@ fn journal_filters_exact_signed_amounts_on_the_same_posting_and_deduplicates() {
 }
 
 #[test]
+fn books_and_indexes_high_precision_prices_costs_and_signed_amounts() {
+    let mut ledger = parse_text(
+        "broker.beancount",
+        concat!(
+            "2025-01-01 open Assets:US:Cash USD\n",
+            "2025-01-01 open Assets:US:Broker VTI\n",
+            "2025-01-02 price VTI 55.54838709677419 USD\n",
+            "2025-01-02 * \"Unit price\"\n",
+            "  Assets:US:Broker 31.000000000001 VTI @ 55.54838709677419 USD\n",
+            "  Assets:US:Cash\n",
+            "2025-01-03 * \"Unit cost\"\n",
+            "  Assets:US:Broker 31.000000000001 VTI {55.54838709677419 USD}\n",
+            "  Assets:US:Cash -1722.000000000055438387 USD\n",
+            "2025-01-04 * \"Long broker literal\"\n",
+            "  Assets:US:Cash 55.54838709677419354838 USD\n",
+            "  Assets:US:Cash -55.548387096774193548 USD\n",
+            "2025-01-05 * \"Adjacent broker literal\"\n",
+            "  Assets:US:Cash 55.548387096774193549 USD\n",
+            "  Assets:US:Cash -55.548387096774193549 USD\n",
+            "2025-01-06 * \"Close costed position\"\n",
+            "  Assets:US:Broker -31.000000000001 VTI {55.54838709677419 USD}\n",
+            "  Assets:US:Cash\n",
+        ),
+    );
+    book(&mut ledger);
+    assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
+    let mut store = Store::open_in_memory().unwrap();
+    store.ingest(&ledger).unwrap();
+
+    let timeline = store
+        .account_journal_timeline(
+            "Assets:US:Broker",
+            day("2025-01-02"),
+            day("2025-01-02"),
+            "USD",
+        )
+        .unwrap();
+    assert_eq!(
+        timeline.summary.closing_balance.value,
+        d("1722.000000000055438387")
+    );
+
+    for (number, narrations) in [
+        ("-1722.000000000055438387", &["Unit cost", "Unit price"][..]),
+        ("1722.000000000055438387", &["Close costed position"][..]),
+        ("55.548387096774193548", &["Long broker literal"][..]),
+        ("-55.548387096774193549", &["Adjacent broker literal"][..]),
+    ] {
+        let amount = d(number);
+        let filter = JournalFilter {
+            account_prefix: Some("Assets:US:Cash".into()),
+            commodity: Some("USD".into()),
+            amount_min: Some(amount),
+            amount_max: Some(amount),
+            ..JournalFilter::default()
+        };
+        let rows = store.query_journal_page(&filter, 20, 0).unwrap().rows;
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.narration.as_str())
+                .collect::<Vec<_>>(),
+            narrations
+        );
+    }
+}
+
+#[test]
 fn full_index_journal_search_and_statements_tie_to_booked_postings() {
     let dir = tempfile::tempdir().unwrap();
     let ledger = load(generate_demo(dir.path()).unwrap());

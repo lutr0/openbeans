@@ -420,7 +420,7 @@ fn posting_cost<'a>(posting: &'a Posting, units: &'a Amount) -> Result<Value<'a>
         return Ok(amount(units));
     };
     let mut number = match unit {
-        Some(unit) => units.number.checked_mul(unit.number)?,
+        Some(unit) => units.number.mul_rounded_to_max_scale(unit.number)?,
         None => Decimal::ZERO,
     };
     if let Some(total) = total {

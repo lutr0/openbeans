@@ -9,7 +9,7 @@ use thiserror::Error;
 pub enum DecimalError {
     #[error("invalid decimal")]
     Invalid,
-    #[error("decimal exceeds twelve fractional digits")]
+    #[error("decimal exceeds eighteen fractional digits")]
     Scale,
     #[error("decimal overflow")]
     Overflow,
@@ -27,7 +27,7 @@ pub struct Decimal {
 }
 
 impl Decimal {
-    pub const MAX_SCALE: u8 = 12;
+    pub const MAX_SCALE: u8 = 18;
     pub const ZERO: Self = Self {
         mantissa: 0,
         scale: 0,
@@ -64,6 +64,14 @@ impl Decimal {
     }
 
     pub fn parse_str(input: &str) -> Result<Self, DecimalError> {
+        Self::parse(input, false)
+    }
+
+    pub(crate) fn parse_rounded(input: &str) -> Result<Self, DecimalError> {
+        Self::parse(input, true)
+    }
+
+    fn parse(input: &str, round: bool) -> Result<Self, DecimalError> {
         let (negative, digits) = match input.trim().as_bytes() {
             [b'-', rest @ ..] => (true, rest),
             [b'+', rest @ ..] => (false, rest),
@@ -79,13 +87,21 @@ impl Decimal {
         {
             return Err(DecimalError::Invalid);
         }
-        let scale = fractional
-            .iter()
-            .rposition(|&byte| byte != b'0')
-            .map_or(0, |index| index + 1);
-        if scale > usize::from(Self::MAX_SCALE) {
+        let (kept, discarded) = fractional.split_at(fractional.len().min(Self::MAX_SCALE.into()));
+        if !round && discarded.iter().any(|&byte| byte != b'0') {
             return Err(DecimalError::Scale);
         }
+        let round_up = discarded.split_first().is_some_and(|(&first, rest)| {
+            first > b'5'
+                || (first == b'5'
+                    && (kept[kept.len() - 1] & 1 != 0 || rest.iter().any(|&byte| byte != b'0')))
+        });
+        // Remove zeros, including those produced by a carry, before building the mantissa.
+        let trailing = if round_up { b'9' } else { b'0' };
+        let scale = kept
+            .iter()
+            .rposition(|&byte| byte != trailing)
+            .map_or(0, |index| index + 1);
 
         let mut mantissa = 0i128;
         let mut width = 0usize;
@@ -114,8 +130,13 @@ impl Decimal {
         if grouped && width != 3 {
             return Err(DecimalError::Invalid);
         }
-        for &byte in &fractional[..scale] {
+        for &byte in &kept[..scale] {
             push_digit(byte)?;
+        }
+        if round_up {
+            mantissa = mantissa
+                .checked_add(if negative { -1 } else { 1 })
+                .ok_or(DecimalError::Overflow)?;
         }
         Ok(Self {
             mantissa,
@@ -169,6 +190,38 @@ impl Decimal {
             return Self::new(value, scale);
         }
         Self::from_wide(BigInt::from(self.mantissa) * rhs.mantissa, scale)
+    }
+
+    /// Multiplies exactly before rounding to the supported scale, ties to even.
+    pub fn mul_rounded_to_max_scale(self, rhs: Self) -> Result<Self, DecimalError> {
+        let scale = self.scale + rhs.scale;
+        if scale <= Self::MAX_SCALE {
+            return self.checked_mul(rhs);
+        }
+
+        let factor = 10i128.pow(u32::from(scale - Self::MAX_SCALE));
+        let half = factor / 2;
+        if let Some(product) = self.mantissa.checked_mul(rhs.mantissa) {
+            let quotient = product / factor;
+            let remainder = product % factor;
+            let rounded =
+                if remainder.abs() > half || (remainder.abs() == half && quotient & 1 != 0) {
+                    quotient + remainder.signum()
+                } else {
+                    quotient
+                };
+            return Self::new(rounded, Self::MAX_SCALE);
+        }
+
+        let product = BigInt::from(self.mantissa) * rhs.mantissa;
+        let remainder = (&product % factor)
+            .to_i128()
+            .expect("remainder fits in the divisor's type");
+        let mut quotient = product / factor;
+        if remainder.abs() > half || (remainder.abs() == half && quotient.bit(0)) {
+            quotient += remainder.signum();
+        }
+        Self::from_wide(quotient, Self::MAX_SCALE)
     }
 
     pub fn checked_div(self, rhs: Self) -> Result<Self, DecimalError> {
@@ -400,8 +453,63 @@ mod tests {
             );
         }
         assert_eq!(
-            ".0000000000001".parse::<Decimal>(),
+            "1.0000000000000000006".parse::<Decimal>(),
             Err(DecimalError::Scale)
+        );
+    }
+
+    #[test]
+    fn parses_and_rounds_broker_precision_to_even() {
+        for (input, expected) in [
+            ("55.54838709677419", "55.54838709677419"),
+            ("55.5000000000000000000000", "55.5"),
+            ("55.548387096774193548", "55.548387096774193548"),
+            ("55.54838709677419354838", "55.548387096774193548"),
+            ("1.000000000000000002500", "1.000000000000000002"),
+            ("1.000000000000000002501", "1.000000000000000003"),
+            ("-1.0000000000000000035", "-1.000000000000000004"),
+            ("-0.0000000000000000005", "0"),
+            ("99.9999999999999999995", "100"),
+            (
+                "999999999999999999999.9999999999999999995",
+                "1000000000000000000000",
+            ),
+        ] {
+            assert_eq!(Decimal::parse_rounded(input).unwrap().to_string(), expected);
+        }
+        let max = i128::MAX;
+        let boundary = format!("{max}.0000000000000000001");
+        assert_eq!(Decimal::parse_rounded(&boundary).unwrap().mantissa(), max);
+        assert_eq!(
+            Decimal::parse_rounded(&format!("{max}.0000000000000000006")),
+            Err(DecimalError::Overflow)
+        );
+    }
+
+    #[test]
+    fn rounds_products_to_even_without_intermediate_overflow() {
+        for (lhs, rhs, expected) in [
+            (
+                "31.000000000001",
+                "55.54838709677419",
+                "1722.000000000055438387",
+            ),
+            ("0.000000000000000001", "0.5", "0"),
+            ("0.000000000000000003", "0.5", "0.000000000000000002"),
+            ("-0.000000000000000003", "0.5", "-0.000000000000000002"),
+            ("-0.000000000000000003", "0.6", "-0.000000000000000002"),
+            (
+                "99999999999999999999.999999999999999999",
+                "1.000000000000000001",
+                "100000000000000000099.999999999999999999",
+            ),
+        ] {
+            assert_eq!(d(lhs).mul_rounded_to_max_scale(d(rhs)), Ok(d(expected)));
+        }
+        let max = Decimal::new(i128::MAX, 0).unwrap();
+        assert_eq!(
+            max.mul_rounded_to_max_scale(d("2")),
+            Err(DecimalError::Overflow)
         );
     }
 
@@ -435,7 +543,7 @@ mod tests {
         assert_eq!(extreme.checked_div(d("10")), Ok(scaled));
         assert!(extreme > scaled && min < d("-1.01"));
         assert_eq!(
-            d("-.000000000001").checked_mul(d(".1")),
+            d("-.000000000000000001").checked_mul(d(".1")),
             Err(DecimalError::Scale)
         );
     }

@@ -8,7 +8,8 @@ This guide covers day-to-day workflows, how OpenBeans keeps your plain-text `.be
 
 OpenBeans never asks you to migrate away from plain-text `.beancount` files or Git:
 
-- **Derived index cache:** On first open, OpenBeans parses your root `.beancount` file (following all relative and glob `include` directives), books transactions with exact `i128` decimal math, and writes a disposable SQLite WAL + FTS5 cache under `~/.cache/openbeans/` keyed by the SHA-256 manifest of your source files.
+- **Derived index cache:** On first open, OpenBeans parses your root `.beancount` file (following all relative and glob `include` directives), books transactions, and writes a disposable SQLite WAL + FTS5 cache under `~/.cache/openbeans/` keyed by the SHA-256 manifest of your source files.
+  Decimal amounts retain up to 18 fractional digits. Longer input numbers and posting weights from units times price or cost are rounded to 18 digits, with ties rounded to even.
 - **Sub-millisecond reopens:** If no source file has changed, reopening skips parsing and indexing completely (~0.67 ms on 25,333 entries).
 - **Live hot-reload:** Edit any included `.beancount` file in Vim, VS Code, or Emacs and save. OpenBeans detects the change on a background thread and applies an incremental SQLite update (~31 ms for small edits) without losing your active filters or scroll position.
 - **Manual rebuild:** Click **Rebuild Cache** in **Ledger & Stats (`6`)** at any time to discard and regenerate the SQLite cache cleanly.

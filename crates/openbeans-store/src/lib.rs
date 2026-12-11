@@ -636,7 +636,7 @@ pub(crate) fn posting_cost_amount<'a>(
         return Ok((units.number, units.commodity.as_str()));
     };
     let mut number = match unit {
-        Some(unit) => units.number.checked_mul(unit.number)?,
+        Some(unit) => units.number.mul_rounded_to_max_scale(unit.number)?,
         None => Decimal::ZERO,
     };
     if let Some(total) = total {

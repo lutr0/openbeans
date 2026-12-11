@@ -545,6 +545,23 @@ export async function renderJournal(root, ctx, signal) {
   await loadBody(false);
 }
 
+function journalAccountLinks(accounts, ctx) {
+  return accounts.map((account, index) => [
+    index > 0 ? ', ' : '',
+    el('button', {
+      type: 'button',
+      class: 'ob-account-link mono',
+      text: shortAccount(account),
+      title: account,
+      'aria-label': `Open account ${account}`,
+      onClick: (e) => {
+        e.stopPropagation();
+        ctx.openJournal({ account });
+      },
+    }),
+  ]);
+}
+
 function renderStandardJournalBody(host, res, rows, ctx, { onLoadMore, onPage }) {
   const total = res.total_count ?? rows.length;
   const limit = res.limit || 100;
@@ -587,19 +604,7 @@ function renderStandardJournalBody(host, res, rows, ctx, { onLoadMore, onPage })
             : null,
         ),
         el('td', {},
-          accts.map((a, idx) => [
-            idx > 0 ? ', ' : '',
-            el('button', {
-              type: 'button',
-              class: `ob-link-btn mono ${accountRootClass(a)}`,
-              text: shortAccount(a) || a,
-              title: a,
-              onClick: (e) => {
-                e.stopPropagation();
-                ctx.openJournal({ account: a });
-              },
-            }),
-          ]),
+          journalAccountLinks(accts, ctx),
           (tx.accounts && tx.accounts.length > 3)
             ? el('span', { class: 'text-muted mono', text: ` +${tx.accounts.length - 3}` })
             : null,
@@ -653,6 +658,7 @@ function renderAccountJournalBody(host, res, items, ctx, { onLoadMore, onPage })
   const limit = res.limit || 200;
   const next = res.offset + res.items.length;
   const first = next - items.length;
+  const descendantPrefix = `${res.account}:`;
 
   const miniDash = el('section', { class: 'ob-card' },
     el('div', { class: 'ob-kpi-grid' },
@@ -690,6 +696,7 @@ function renderAccountJournalBody(host, res, items, ctx, { onLoadMore, onPage })
             el('span', { class: 'mono', text: formatAmountObj(item.expected) }),
             item.actual != null ? [' · Actual ', el('span', { class: 'mono', text: formatAmountObj(item.actual) })] : null,
           ),
+          el('td', {}),
           el('td', { class: 'ob-amount text-right ob-cell-nowrap', text: item.delta != null ? formatAmountObj(item.delta, { signed: true }) : '0' }),
           el('td', { class: 'ob-amount text-right ob-cell-nowrap', text: formatAmountObj(item.actual ?? item.expected) }),
         );
@@ -699,6 +706,8 @@ function renderAccountJournalBody(host, res, items, ctx, { onLoadMore, onPage })
       const flag = tx.flag || '*';
       const flagCls = flag === '!' ? 'ob-flag ob-flag--pending' : 'ob-flag ob-flag--cleared';
       const title = [tx.payee, tx.narration].filter(Boolean).join(' · ') || '(untitled)';
+      const accounts = tx.accounts || [];
+      const counterAccounts = accounts.filter((account) => account !== res.account && !account.startsWith(descendantPrefix));
       return el('tr', {
         class: `is-clickable${ctx.state.selectedTxnId === tx.id ? ' is-selected' : ''}`,
         onClick: () => tx.id && ctx.inspectTransaction(tx.id),
@@ -706,6 +715,7 @@ function renderAccountJournalBody(host, res, items, ctx, { onLoadMore, onPage })
         el('td', { class: 'ob-date ob-cell-nowrap', text: tx.date }),
         el('td', {}, el('span', { class: flagCls, text: flag })),
         el('td', { class: 'ob-cell-truncate', title, text: title }),
+        el('td', {}, journalAccountLinks(counterAccounts.length ? counterAccounts : accounts, ctx)),
         el('td', { class: `ob-amount text-right ob-cell-nowrap`, text: formatBalance(item.delta, ccy, mode, { signed: true }) }),
         el('td', { class: 'ob-amount text-right ob-cell-nowrap', text: formatBalance(item.running_balance, ccy, mode) }),
       );
@@ -718,6 +728,7 @@ function renderAccountJournalBody(host, res, items, ctx, { onLoadMore, onPage })
         el('th', { scope: 'col', text: 'Date' }),
         el('th', { scope: 'col', text: 'Status' }),
         el('th', { scope: 'col', text: 'Entry' }),
+        el('th', { scope: 'col', text: 'Counter Accounts' }),
         el('th', { scope: 'col', class: 'text-right', text: 'Change' }),
         el('th', { scope: 'col', class: 'text-right', text: 'Running Balance' }),
       ),

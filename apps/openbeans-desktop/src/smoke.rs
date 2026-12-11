@@ -17,6 +17,10 @@ fn click(rt: &mut Runtime<Beans>, key: &str) {
     let (x, y) = rt
         .find(key)
         .unwrap_or_else(|| panic!("missing target {key}"));
+    click_at(rt, x, y);
+}
+
+fn click_at(rt: &mut Runtime<Beans>, x: f32, y: f32) {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -174,6 +178,62 @@ fn every_scene_renders_at_desktop_and_compact_sizes() {
                 _ => {}
             }
         }
+    }
+}
+
+#[test]
+fn journal_account_cells_navigate_without_opening_the_inspector() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.bean");
+    fs::write(
+        &path,
+        r#"option "operating_currency" "USD"
+2025-01-01 open Assets:US:Checking USD
+2025-01-01 open Expenses:US:Groceries USD
+2025-01-02 * "Grocery run"
+  Assets:US:Checking  -24.50 USD
+  Expenses:US:Groceries  24.50 USD
+"#,
+    )
+    .unwrap();
+    let mut state = Beans::new(Dataset::load(&path).unwrap(), true, false);
+    state.go(Workspace::Journal);
+    state.set_period(Period::All);
+    let mut rt = Runtime::new(state, view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    for account in ["Expenses:US:Groceries", "Assets:US:Checking"] {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.text.as_deref() == Some("Grocery run"))
+            .expect("visible transaction narration")
+            .rect;
+        click_at(&mut rt, x + w / 2.0, y + h / 2.0);
+        assert!(rt.state.inspector_open);
+        assert_eq!(
+            rt.state.inspector.as_ref().unwrap().narration,
+            "Grocery run"
+        );
+        click(&mut rt, "inspector-close");
+        assert!(!rt.state.inspector_open);
+        rt.settle_all();
+
+        let label = format!("Open account {account}");
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.role == "button" && el.label.as_deref() == Some(&label))
+            .unwrap_or_else(|| panic!("missing account cell for {account}"))
+            .rect;
+        click_at(&mut rt, x + w / 2.0, y + h / 2.0);
+        assert_eq!(
+            rt.state.journal.filter.account_prefix.as_deref(),
+            Some(account)
+        );
+        assert!(!rt.state.inspector_open);
+        rt.settle_all();
+        assert!(rt.find("account-mini-dashboard").is_some());
     }
 }
 

@@ -515,44 +515,46 @@ impl Parser {
         scope: &Scope,
         block: &Block<'_>,
         date: NaiveDate,
-        directive: Dated,
+        mut directive: Dated,
     ) -> Result<(), String> {
         let mut local = Vec::new();
         let mut postings: Vec<Posting> = Vec::new();
         let mut previous_posting_indent = None;
-        let transaction = matches!(directive, Dated::Transaction { .. });
+        let mut transaction_labels = match &mut directive {
+            Dated::Transaction { tags, links, .. } => Some((tags, links)),
+            _ => None,
+        };
         let mut body = &block.raw[block.header.len()..];
         let mut line = block.line + block.header_lines;
         while !body.is_empty() {
-            let (raw, count) = logical_line(body);
+            let (raw, count, kind) = body_line(body);
             body = &body[raw.len()..];
             let current_line = line;
             line += count;
-            if ignored(raw) {
-                continue;
-            }
-            let indent = indentation(raw);
-            let result = if let Some((key, rest)) = metadata_key(raw) {
-                metadata_value(rest).map(|value| {
+            let result = match (kind, transaction_labels.as_mut()) {
+                (BodyLine::Ignored, _) => continue,
+                (BodyLine::Metadata(key, rest), _) => metadata_value(rest).map(|value| {
                     if let Some(posting) = postings.last_mut()
-                        && previous_posting_indent.is_some_and(|columns| indent > columns)
+                        && previous_posting_indent.is_some_and(|columns| indentation(raw) > columns)
                     {
                         set_metadata(&mut posting.metadata, key, value);
                     } else {
                         set_metadata(&mut local, key, value);
                         previous_posting_indent = None;
                     }
-                })
-            } else if transaction {
-                posting(raw).map(|posting| {
-                    previous_posting_indent = Some(indent);
+                }),
+                (BodyLine::Labels, Some((tags, links))) => {
+                    previous_posting_indent = None;
+                    append_labels(&mut Tokens::new(raw), tags, links)
+                }
+                (BodyLine::Posting, Some(_)) => posting(raw).map(|posting| {
+                    previous_posting_indent = Some(indentation(raw));
                     postings.push(posting);
-                })
-            } else {
-                Err("expected indented directive metadata".to_owned())
+                }),
+                _ => Err("expected indented directive metadata".to_owned()),
             };
             if let Err(message) = result {
-                if transaction {
+                if transaction_labels.is_some() {
                     return Err(format!(
                         "Transaction rejected (line {current_line}): {message}"
                     ));
@@ -691,7 +693,8 @@ impl<'a> Block<'a> {
         while *offset < text.len() {
             let rest = &text[*offset..];
             let physical = physical_line(rest);
-            if ignored(without_bom(physical, *line)) {
+            let header = without_bom(physical, *line);
+            if ignored(header) {
                 *offset += physical.len();
                 *line += 1;
                 continue;
@@ -747,7 +750,7 @@ fn physical_line(text: &str) -> &str {
     text.find('\n').map_or(text, |end| &text[..=end])
 }
 
-fn logical_line(text: &str) -> (&str, usize) {
+pub(crate) fn logical_line(text: &str) -> (&str, usize) {
     let physical = physical_line(text);
     let mut length = physical.len();
     let mut lines = 1;
@@ -762,6 +765,34 @@ fn logical_line(text: &str) -> (&str, usize) {
         lines += 1;
     }
     (&text[..length], lines)
+}
+
+pub(crate) enum BodyLine<'a> {
+    Ignored,
+    Metadata(&'a str, &'a str),
+    Labels,
+    Posting,
+}
+
+pub(crate) fn body_line(input: &str) -> (&str, usize, BodyLine<'_>) {
+    let physical = physical_line(input);
+    if ignored(physical) {
+        return (physical, 1, BodyLine::Ignored);
+    }
+    let (raw, count) = logical_line(input);
+    let text = raw.trim_start();
+    let kind = if let Some((key, rest)) = metadata_key(text) {
+        BodyLine::Metadata(key, rest)
+    } else if text.starts_with('^')
+        || text
+            .strip_prefix('#')
+            .is_some_and(|suffix| !suffix.is_empty() && !suffix.starts_with(char::is_whitespace))
+    {
+        BodyLine::Labels
+    } else {
+        BodyLine::Posting
+    };
+    (raw, count, kind)
 }
 
 fn quote_state(text: &str, mut quoted: bool) -> bool {
@@ -800,6 +831,9 @@ fn without_bom(text: &str, line: usize) -> &str {
 }
 
 fn ignored(text: &str) -> bool {
+    if text.starts_with(['#', '*']) {
+        return true;
+    }
     let text = text.trim_start();
     text.is_empty() || text.starts_with(';')
 }
@@ -1047,13 +1081,22 @@ fn marker(token: &str, prefix: char) -> Option<&str> {
 fn labels(tokens: &mut Tokens<'_>) -> Result<(Vec<String>, Vec<String>), String> {
     let mut tags = Vec::new();
     let mut links = Vec::new();
+    append_labels(tokens, &mut tags, &mut links)?;
+    Ok((tags, links))
+}
+
+fn append_labels(
+    tokens: &mut Tokens<'_>,
+    tags: &mut Vec<String>,
+    links: &mut Vec<String>,
+) -> Result<(), String> {
     while let Some(token) = tokens.next()? {
         match token {
             Token::Bare(token) => {
                 let (list, label) = if let Some(tag) = marker(token, '#') {
-                    (&mut tags, tag)
+                    (&mut *tags, tag)
                 } else if let Some(link) = marker(token, '^') {
-                    (&mut links, link)
+                    (&mut *links, link)
                 } else {
                     return Err(format!("expected a tag or link, got {token:?}"));
                 };
@@ -1066,7 +1109,7 @@ fn labels(tokens: &mut Tokens<'_>) -> Result<(Vec<String>, Vec<String>), String>
             }
         }
     }
-    Ok((tags, links))
+    Ok(())
 }
 
 fn account(tokens: &mut Tokens<'_>) -> Result<String, String> {
@@ -1124,7 +1167,7 @@ fn expression_commodity<'a>(tokens: &mut Tokens<'a>) -> Result<&'a str, String> 
 }
 
 fn decimal(token: &str) -> Result<Decimal, String> {
-    Decimal::parse_str(token).map_err(|error| format!("invalid number {token:?}: {error}"))
+    Decimal::parse_rounded(token).map_err(|error| format!("invalid number {token:?}: {error}"))
 }
 
 fn precision(token: &str) -> u8 {
@@ -1497,6 +1540,81 @@ fn cost(tokens: &mut Tokens<'_>, is_total: bool) -> Result<CostSpec, String> {
 mod tests {
     use super::*;
     use crate::model::{EntryKind, Severity};
+
+    #[test]
+    fn ignores_top_level_markdown_and_org_headings_in_ledger_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("headings.beancount");
+        fs::write(
+            &path,
+            concat!(
+                "\u{feff}# Heading with a \" quote\n",
+                "2025-01-01 open Assets:US:Checking USD\n",
+                "## Subheading\n",
+                "* Org Heading\n",
+                "; Comment\n",
+                "2025-01-02 close Assets:US:Checking\n",
+                "#trailing-heading\n",
+            ),
+        )
+        .unwrap();
+        let ledger = parse(path);
+        assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
+        assert_eq!(
+            ledger.entries.iter().map(Entry::kind).collect::<Vec<_>>(),
+            [EntryKind::Open, EntryKind::Close]
+        );
+        assert_eq!(ledger.entries[1].span().line, 6);
+    }
+
+    #[test]
+    fn transaction_body_labels_keep_order_and_skip_inline_comments() {
+        let ledger = parse_text(
+            "labels.beancount",
+            concat!(
+                "2024-03-15 * \"Acme Corp\" \"Acquisition payout\" #header ^receipt\n",
+                "   ^buyout\n",
+                "   #equity #tax-event ^confirmation ; #ignored ^ignored\n",
+                "   # Assets:US:Checking 1000.00 USD\n",
+                "# In-block comment with a \" quote\n",
+                "   #header #equity ^buyout ^receipt\n",
+                "   Income:US:CapitalGains\n",
+            ),
+        );
+        assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
+        let transaction = ledger.transactions().next().unwrap();
+        assert_eq!(transaction.tags, ["header", "equity", "tax-event"]);
+        assert_eq!(transaction.links, ["receipt", "buyout", "confirmation"]);
+        assert_eq!(transaction.postings[0].account, "Assets:US:Checking");
+        assert_eq!(transaction.postings[0].flag, Some('#'));
+        assert_eq!(transaction.postings[1].account, "Income:US:CapitalGains");
+    }
+
+    #[test]
+    fn rejects_invalid_labels_and_non_label_tokens_on_continuation_lines() {
+        for invalid in [
+            "^",
+            "#bad:tag",
+            "^buyout Assets:US:Checking",
+            "#tag \"text\"",
+        ] {
+            let ledger = parse_text(
+                "invalid-labels.beancount",
+                &format!(
+                    "2024-03-15 * \"Invalid labels\"\n   {invalid}\n\
+                     2024-03-16 * \"Valid labels\"\n   ^buyout\n"
+                ),
+            );
+            assert_eq!(ledger.diagnostics.len(), 1, "{invalid}");
+            assert!(
+                ledger.diagnostics[0].message.contains("line 2"),
+                "{invalid}"
+            );
+            let mut transactions = ledger.transactions();
+            assert_eq!(transactions.next().unwrap().links, ["buyout"]);
+            assert!(transactions.next().is_none());
+        }
+    }
 
     #[test]
     fn parses_every_directive_and_preserves_byte_exact_spans() {
@@ -1881,8 +1999,10 @@ mod tests {
                 "-(-170141183460469231731687303715884105728)",
                 "decimal overflow",
             ),
-            ("0.0000011*0.0000011", "exceeds twelve fractional digits"),
-            ("0.0000000000001", "exceeds twelve fractional digits"),
+            (
+                "0.0000000011*0.0000000011",
+                "exceeds eighteen fractional digits",
+            ),
             ("(1+2", "expected ')'"),
             ("1+2)", "unexpected ')'"),
             ("1+*2", "expected a number"),

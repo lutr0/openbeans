@@ -1153,6 +1153,24 @@ button {
   background: var(--ob-tint);
 }
 
+.ob-account-link {
+  max-inline-size: 28ch;
+  padding-inline: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: middle;
+  text-decoration: underline;
+  text-decoration-color: var(--ob-edge);
+  text-underline-offset: 2px;
+}
+
+.ob-account-link:is(:hover, :focus-visible) {
+  color: var(--ob-accent-hover);
+  text-decoration-color: currentColor;
+}
+
 .ob-tag {
   display: inline-flex;
   align-items: center;

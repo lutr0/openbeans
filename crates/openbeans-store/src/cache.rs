@@ -19,7 +19,7 @@ use crate::{
     ingest_in_tx, journal, posting_cost_amount, rebuild_search_names_in_tx, write_directives,
 };
 
-pub(crate) const ENGINE_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-cache-v2");
+pub(crate) const ENGINE_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-cache-v3");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedLedgerMeta {

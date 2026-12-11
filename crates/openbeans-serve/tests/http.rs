@@ -487,6 +487,72 @@ fn exact_paginated_reports_and_safe_attachments() {
 }
 
 #[test]
+fn journal_account_names_open_counter_account_timeline() {
+    let fixture = Fixture::new();
+    let server = Server::start(fixture.config()).unwrap();
+    let register = get(&server, "/api/journal?q=Trader").ok();
+    let row = &register["rows"][0];
+    let checking = row["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|account| *account == "Assets:Checking")
+        .unwrap();
+
+    let timeline = get(&server, &format!("/api/journal/account?account={checking}")).ok();
+    let entry = timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["transaction"]["id"] == row["id"])
+        .unwrap();
+    let counter_account = entry["transaction"]["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|account| *account != checking)
+        .unwrap();
+
+    let counter_timeline = get(
+        &server,
+        &format!("/api/journal/account?account={counter_account}"),
+    )
+    .ok();
+    assert_eq!(counter_timeline["account"], "Expenses:Groceries");
+    let counter_entry = counter_timeline["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["transaction"]["id"] == row["id"])
+        .unwrap();
+    assert_eq!(counter_entry["running_balance"]["units"]["USD"], "10.25");
+    assert_eq!(
+        counter_timeline["summary"]["closing_balance"]["units"]["USD"],
+        "12.75"
+    );
+}
+
+#[test]
+fn high_precision_holdings_are_priced_without_rounding_journal_filter_bounds() {
+    let fixture = Fixture::new();
+    fixture.append(concat!(
+        "2026-04-01 open Assets:US:Broker VTI\n",
+        "2026-04-02 price VTI 55.54838709677419 USD\n",
+        "2026-04-02 * \"Broker purchase\"\n",
+        "  Assets:US:Broker 31.000000000001 VTI {55.54838709677419 USD}\n",
+        "  Assets:Checking\n",
+    ));
+    let server = Server::start(fixture.config()).unwrap();
+    let holdings = get(&server, "/api/holdings?commodity=VTI&currency=USD").ok();
+    let lot = &holdings["lots"][0];
+    assert_eq!(lot["market_value"], "1722.000000000055438387");
+    assert_eq!(lot["cost_value"], "1722.000000000055438387");
+    get(&server, "/api/journal?amount=%3E1.0000000000000000006").check(400);
+}
+
+#[test]
 fn edits_import_conflict_and_incremental_watch() {
     let fixture = Fixture::new();
     let server = Server::start(fixture.config()).unwrap();

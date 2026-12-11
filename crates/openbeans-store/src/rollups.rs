@@ -1551,7 +1551,7 @@ impl<'a> Valuation<'a> {
         Ok(self
             .prices
             .get(commodity, self.quote, self.date)
-            .map(|rate| amount.checked_mul(rate))
+            .map(|rate| amount.mul_rounded_to_max_scale(rate))
             .transpose()?)
     }
 

@@ -160,12 +160,14 @@ impl<'a> Expression<'a> {
                 negatives -= 1;
                 let signed = &minus[..minus.len() - self.rest.len()];
                 let value = if signed.len() == end + 1 {
-                    Decimal::parse_str(signed)
+                    Decimal::parse_rounded(signed)
                 } else {
                     // Parsing the sign as part of the literal permits i128::MIN.
-                    match Decimal::parse_str(digits) {
+                    match Decimal::parse_rounded(digits) {
                         Ok(value) => value.checked_neg(),
-                        Err(DecimalError::Overflow) => Decimal::parse_str(&format!("-{digits}")),
+                        Err(DecimalError::Overflow) => {
+                            Decimal::parse_rounded(&format!("-{digits}"))
+                        }
                         Err(error) => Err(error),
                     }
                 };
@@ -174,7 +176,7 @@ impl<'a> Expression<'a> {
                     error,
                 })?
             } else {
-                Decimal::parse_str(digits).map_err(|error| Error::Literal {
+                Decimal::parse_rounded(digits).map_err(|error| Error::Literal {
                     literal: digits,
                     error,
                 })?

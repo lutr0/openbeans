@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::booker::book;
 use crate::model::{AccountType, Severity, SourceSpan};
-use crate::parser::parse_text;
+use crate::parser::{BodyLine, body_line, logical_line, parse_text};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -422,7 +422,7 @@ pub fn preview_patch_transaction_fields(
     // Collect non-overlapping byte-range edits relative to `block`.
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
 
-    let (header_len, _) = logical_line_span(block);
+    let header_len = logical_line(block).0.len();
     let header = &block[..header_len];
 
     if let Some(flag) = new_flag {
@@ -774,16 +774,10 @@ fn find_posting_account_ranges(block: &str, header_len: usize) -> Vec<(usize, us
     let mut ranges = Vec::new();
     let mut offset = header_len;
     while offset < block.len() {
-        let rest = &block[offset..];
-        let (line_len, _) = logical_line_span(rest);
-        let raw = &rest[..line_len];
-        let trimmed = raw.trim_start_matches([' ', '\t']);
-        if !trimmed.is_empty()
-            && !trimmed.starts_with(';')
-            && !trimmed.starts_with('\r')
-            && !trimmed.starts_with('\n')
-            && !is_metadata_line(trimmed)
-        {
+        let (raw, _, kind) = body_line(&block[offset..]);
+        let line_len = raw.len();
+        if matches!(kind, BodyLine::Posting) {
+            let trimmed = raw.trim_start();
             // Posting line: skip indentation, optional flag + whitespace, then read account token.
             let indent_len = raw.len() - trimmed.len();
             let mut cursor = offset + indent_len;
@@ -822,42 +816,6 @@ fn find_posting_account_ranges(block: &str, header_len: usize) -> Vec<(usize, us
         offset += line_len;
     }
     ranges
-}
-
-fn logical_line_span(text: &str) -> (usize, usize) {
-    let first_len = text.find('\n').map_or(text.len(), |i| i + 1);
-    let mut length = first_len;
-    let mut lines = 1usize;
-    let mut quoted = quote_state(&text[..first_len], false);
-    while quoted && length < text.len() {
-        let rest = &text[length..];
-        let phys_len = rest.find('\n').map_or(rest.len(), |i| i + 1);
-        quoted = quote_state(&rest[..phys_len], quoted);
-        length += phys_len;
-        lines += 1;
-    }
-    (length, lines)
-}
-
-fn quote_state(text: &str, mut quoted: bool) -> bool {
-    let mut bytes = text.bytes();
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'\\' if quoted => {
-                bytes.next();
-            }
-            b'"' => quoted = !quoted,
-            b';' if !quoted => break,
-            _ => {}
-        }
-    }
-    quoted
-}
-
-fn is_metadata_line(trimmed: &str) -> bool {
-    trimmed
-        .split_once(':')
-        .is_some_and(|(key, _)| is_valid_metadata_key(key))
 }
 
 fn is_valid_metadata_key(key: &str) -> bool {

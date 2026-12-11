@@ -109,7 +109,7 @@ impl Basis {
                 } else {
                     prices
                         .get(quote, currency, lot.acq_date)
-                        .and_then(|fx| native.checked_mul(fx).ok())
+                        .and_then(|fx| native.mul_rounded_to_max_scale(fx).ok())
                 },
             },
             (Err(_), _) => Self::Unavailable,
@@ -189,7 +189,7 @@ impl Snapshot {
             let commodity = commodities.len() - 1;
             let price_value = commodities[commodity]
                 .mark
-                .and_then(|mark| lot.units.checked_mul(mark.value).ok());
+                .and_then(|mark| lot.units.mul_rounded_to_max_scale(mark.value).ok());
             let basis = Basis::of(&lot, prices, currency);
             let converted = basis.reporting();
             let profit = price_value

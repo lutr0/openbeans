@@ -447,6 +447,7 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
     let inset = if width < 640.0 { 12.0 } else { 24.0 };
     let usable = (width - 2.0 * inset).max(0.0);
     let columns = Columns::new(usable, timeline_mode);
+    let scroll_kind = if timeline_mode { "timeline" } else { "journal" };
     let mut page = col()
         .key("journal-workspace")
         .grow(1.0)
@@ -554,7 +555,7 @@ pub fn view(s: &Beans, p: &Palette, width: f32) -> El {
             .child(table_header(p, columns))
             .child(scroll(
                 p,
-                format!("journal-scroll-{origin}-{viewport}"),
+                format!("{scroll_kind}-scroll-{origin}-{viewport}"),
                 list,
             )),
     )
@@ -947,6 +948,33 @@ fn table_header(p: &Palette, cols: Columns) -> El {
     hdr
 }
 
+fn account_cell(p: &Palette, width: f32, account: Option<&str>) -> El {
+    let Some(account) = account else {
+        return label("None", 11.0, p.secondary).w(width).truncate_head();
+    };
+    let target = account.to_owned();
+    row()
+        .w(width)
+        .h_full()
+        .px(4.0)
+        .center_y()
+        .radius(4.0)
+        .hover_fill(p.tint)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(format!("Open account {account}"))
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 0.0, p.blue)
+        .child(
+            label(account, 11.0, p.accent)
+                .w_full()
+                .min_w(0.0)
+                .truncate_head(),
+        )
+        .on_press(move |s: &mut Beans| s.journal_account(target.clone()))
+}
+
 fn entry_row(s: &Beans, p: &Palette, cols: Columns, entry: &JournalDisplayRow) -> El {
     let transaction = &entry.transaction;
     let id = transaction.id;
@@ -974,8 +1002,7 @@ fn entry_row(s: &Beans, p: &Palette, cols: Columns, entry: &JournalDisplayRow) -
     })
     .flatten()
     .or(display_account)
-    .or_else(|| transaction.accounts.first().map(String::as_str))
-    .unwrap_or("None");
+    .or_else(|| transaction.accounts.first().map(String::as_str));
     let amount = match entry.posting.as_ref() {
         Some((_, amount)) => {
             let tint = if amount.number < Decimal::ZERO {
@@ -1070,11 +1097,7 @@ fn entry_row(s: &Beans, p: &Palette, cols: Columns, entry: &JournalDisplayRow) -
                 .child(mono(transaction.flag.to_string(), 11.0, status_color)),
         )
         .child(description.grow(1.0))
-        .child(
-            label(category, 11.0, p.secondary)
-                .w(cols.account)
-                .truncate_head(),
-        )
+        .child(account_cell(p, cols.account, category))
         .child(row().w(cols.amount).min_w(0.0).justify_end().child(amount))
 }
 
@@ -1418,11 +1441,7 @@ fn timeline_txn_row(
                 .child(mono(transaction.flag.to_string(), 11.0, status_color)),
         )
         .child(description.grow(1.0))
-        .child(
-            label(counter_account, 11.0, p.secondary)
-                .w(cols.account)
-                .truncate_head(),
-        )
+        .child(account_cell(p, cols.account, Some(counter_account)))
         .child(
             row()
                 .w(cols.amount)

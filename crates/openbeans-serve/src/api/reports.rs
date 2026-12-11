@@ -486,13 +486,13 @@ fn lot_values(
     mark: Option<(Decimal, Option<NaiveDate>)>,
 ) -> ApiResult<LotValues> {
     let market = mark
-        .map(|(price, _)| internal(lot.units.checked_mul(price)))
+        .map(|(price, _)| internal(lot.units.mul_rounded_to_max_scale(price)))
         .transpose()?;
     let native_cost = internal(lot.cost_basis())?;
     let cost = match (native_cost, lot.cost_currency.as_deref()) {
         (Some(value), Some(cost_currency)) => prices
             .get(cost_currency, currency, lot.acq_date)
-            .map(|rate| internal(value.checked_mul(rate)))
+            .map(|rate| internal(value.mul_rounded_to_max_scale(rate)))
             .transpose()?,
         _ if lot.commodity == currency => Some(lot.units),
         _ => None,

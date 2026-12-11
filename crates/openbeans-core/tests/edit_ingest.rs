@@ -250,8 +250,10 @@ fn writer_patch_fields_for_inline_triage_categorization() {
         "\n",
         "2026-03-14 ! \"Blue Bottle Coffee\" \"POS 991234\" #coffee ; inline comment\n",
         "  bank-ref: \"REF-7\"\n",
+        "  ^receipt #local ; keep these labels\n",
         "  Assets:US:Chase:Checking   -14.50 USD\n",
-        "  ! Expenses:Uncategorized  ; needs category\n",
+        "# Do not absorb the following posting: \"\n",
+        "  # Expenses:Uncategorized  ; needs category\n",
     );
     fs::write(&ledger_path, raw).unwrap();
 
@@ -268,10 +270,13 @@ fn writer_patch_fields_for_inline_triage_categorization() {
     commit_preview(&preview).unwrap();
 
     let updated = fs::read_to_string(&ledger_path).unwrap();
-    assert!(updated.contains(
-        "2026-03-14 * \"Blue Bottle Coffee\" \"Espresso & croissant\" #coffee ; inline comment\n"
-    ));
-    assert!(updated.contains("  ! Expenses:Food:Dining  ; needs category\n"));
+    let expected = raw
+        .replace(
+            "! \"Blue Bottle Coffee\" \"POS 991234\"",
+            "* \"Blue Bottle Coffee\" \"Espresso & croissant\"",
+        )
+        .replace("  # Expenses:Uncategorized", "  # Expenses:Food:Dining");
+    assert_eq!(updated, expected);
 
     let reloaded = load(&ledger_path);
     assert!(
@@ -285,7 +290,8 @@ fn writer_patch_fields_for_inline_triage_categorization() {
     assert_eq!(patched.payee.as_deref(), Some("Blue Bottle Coffee"));
     assert_eq!(patched.narration, "Espresso & croissant");
     assert_eq!(patched.postings[1].account, "Expenses:Food:Dining");
-    assert_eq!(patched.postings[1].flag, Some('!'));
+    assert_eq!(patched.postings[1].flag, Some('#'));
+    assert_eq!(patched.links, ["receipt"]);
 }
 
 #[test]

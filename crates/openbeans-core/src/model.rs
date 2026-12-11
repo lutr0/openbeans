@@ -235,7 +235,8 @@ pub struct HoldingLot {
     pub commodity: String,
     pub units: Decimal,
     pub cost_unit: Option<Decimal>,
-    /// Basis for the absolute remaining units when no exact unit cost exists.
+    /// Overrides the unit cost for basis calculations when rounded allocations require it,
+    /// or gives the basis for the absolute remaining units in a total-only lot.
     pub cost_total: Option<Decimal>,
     pub cost_currency: Option<String>,
     pub acq_date: NaiveDate,
@@ -259,7 +260,7 @@ impl HoldingLot {
             };
         }
         self.cost_unit
-            .map(|unit| self.units.checked_mul(unit))
+            .map(|unit| self.units.mul_rounded_to_max_scale(unit))
             .transpose()
     }
 
@@ -270,7 +271,9 @@ impl HoldingLot {
         date: NaiveDate,
     ) -> Result<PriceStatus, DecimalError> {
         match prices.get(&self.commodity, quote, date) {
-            Some(rate) => Ok(PriceStatus::Priced(self.units.checked_mul(rate)?)),
+            Some(rate) => Ok(PriceStatus::Priced(
+                self.units.mul_rounded_to_max_scale(rate)?,
+            )),
             None => Ok(PriceStatus::Missing),
         }
     }

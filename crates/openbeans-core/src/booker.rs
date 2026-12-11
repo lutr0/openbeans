@@ -238,7 +238,7 @@ fn weight_parts(posting: &Posting) -> Result<Option<(Decimal, &str)>, DecimalErr
         if let Some(currency) = cost_currency(cost) {
             let mut weight = Decimal::ZERO;
             if let Some(unit) = &cost.unit_cost {
-                weight = units.number.checked_mul(unit.number)?;
+                weight = units.number.mul_rounded_to_max_scale(unit.number)?;
             }
             if let Some(total) = &cost.total_cost {
                 weight = weight.checked_add(signed_total(units.number, total.number)?)?;
@@ -251,7 +251,7 @@ fn weight_parts(posting: &Posting) -> Result<Option<(Decimal, &str)>, DecimalErr
         let number = if price.is_total {
             signed_total(units.number, price.amount.number)?
         } else {
-            units.number.checked_mul(price.amount.number)?
+            units.number.mul_rounded_to_max_scale(price.amount.number)?
         };
         return Ok(Some((number, &price.amount.commodity)));
     }
@@ -556,7 +556,8 @@ impl<'a> LotCost<'a> {
         let (unit, total) = if let Some(total) = &cost.total_cost {
             let quantity = units.number.checked_abs()?;
             let basis = if let Some(unit) = unit {
-                unit.checked_mul(quantity)?.checked_add(total.number)?
+                unit.mul_rounded_to_max_scale(quantity)?
+                    .checked_add(total.number)?
             } else {
                 total.number
             };
@@ -610,7 +611,10 @@ impl<'a> LotCost<'a> {
         if self.unit.is_none() && self.total.is_none() {
             return Ok(true);
         }
-        if self.unit.is_some() && self.unit == lot.cost_unit {
+        if self.unit.is_some()
+            && self.unit == lot.cost_unit
+            && ((!replay && !has_written_total) || lot.cost_total.is_none())
+        {
             return Ok(true);
         }
         if !replay && !has_written_total {
@@ -632,9 +636,12 @@ impl<'a> LotCost<'a> {
             return total.checked_proportional_part(quantity, available);
         }
         let unit = self.unit.expect("costed lot has a basis");
+        if quantity == available {
+            return unit.mul_rounded_to_max_scale(quantity);
+        }
         match unit.checked_mul(quantity) {
-            Err(DecimalError::Scale | DecimalError::Overflow) if quantity != available => unit
-                .checked_mul(available)?
+            Err(DecimalError::Scale | DecimalError::Overflow) => unit
+                .mul_rounded_to_max_scale(available)?
                 .checked_proportional_part(quantity, available),
             result => result,
         }
@@ -648,6 +655,11 @@ impl<'a> LotCost<'a> {
     ) -> Result<(Option<Decimal>, Option<Decimal>), DecimalError> {
         let old = old.checked_abs()?;
         let remaining = self.allocated_basis(old, old)?.checked_sub(used)?;
+        if let Some(unit) = self.unit {
+            // Preserve the acquisition cost as a selector even when the remainder
+            // can no longer be valued by multiplying it by that unit cost.
+            return Ok((Some(unit), Some(remaining)));
+        }
         total_cost_parts(remaining, new.checked_abs()?)
     }
 }
@@ -808,7 +820,7 @@ impl Inventory {
         }
         let policy = policy.map_err(LotError::Unsupported)?;
         if !replay && let Some(unit) = &cost.unit_cost {
-            unit.number.checked_mul(units.number)?;
+            unit.number.mul_rounded_to_max_scale(units.number)?;
         }
         let reverse = policy == BookingPolicy::Lifo;
         // STRICT may reduce one position or liquidate every match exactly, never choose among them.
@@ -837,8 +849,13 @@ impl Inventory {
             };
             let leftover = lot.units.checked_add(signed)?;
             let lot_cost = LotCost::from_lot(lot);
-            let (unit, total, unused_basis) = match lot_cost.unit {
-                Some(unit) if unit.checked_mul(quantity).is_ok() => {
+            let (unit, total, unused_basis) = match (lot_cost.unit, lot_cost.total) {
+                // Keep a unit cost only when splitting it cannot lose or duplicate basis.
+                (Some(unit), None)
+                    if quantity == available
+                        || (unit.checked_mul(quantity).is_ok()
+                            && unit.checked_mul(available).is_ok()) =>
+                {
                     (Some(unit), None, (Some(unit), None))
                 }
                 _ => {
@@ -1001,15 +1018,29 @@ fn insert_lot(
     let acq_date = spec.date.unwrap_or(date);
     let mut index = lots.partition_point(|lot| lot.acq_date < acq_date);
     while let Some(lot) = lots.get_mut(index).filter(|lot| lot.acq_date == acq_date) {
-        // A non-divisible total-basis lot retains its own remainder.
+        // Total-only lots keep distinct remainders. Unit-cost lots can merge by identity.
         if spec.total.is_none()
-            && lot.cost_total.is_none()
+            && (lot.cost_total.is_none() || lot.cost_unit.is_some())
             && lot.cost_unit == spec.unit
             && lot.cost_currency.as_deref() == spec.currency
             && lot.label.as_deref() == spec.label
         {
             let previous = LotState::from_lot(lot);
-            lot.units = lot.units.checked_add(number)?;
+            let merged = lot.units.checked_add(number)?;
+            if let Some(unit) = spec.unit
+                && (lot.cost_total.is_some()
+                    || unit.scale() + lot.units.scale().max(number.scale()) > Decimal::MAX_SCALE)
+            {
+                let available = lot.units.checked_abs()?;
+                let existing = LotCost::from_lot(lot).allocated_basis(available, available)?;
+                let added = unit.mul_rounded_to_max_scale(number.checked_abs()?)?;
+                let total = existing.checked_add(added)?;
+                // Rounding once on the merged units may differ from the sum already booked.
+                lot.cost_total = (unit.mul_rounded_to_max_scale(merged.checked_abs()?)
+                    != Ok(total))
+                .then_some(total);
+            }
+            lot.units = merged;
             return Ok((index, PreviousLot::Updated(previous)));
         }
         index += 1;
@@ -1935,11 +1966,11 @@ mod tests {
         assert_eq!(sale.postings[2].units, Some(amount("32", "USD")));
         assert_eq!(
             sale.postings[0].price.as_ref().unwrap().amount,
-            amount("33.333333333333", "USD")
+            amount("33.333333333333333333", "USD")
         );
         assert_eq!(
             sale.postings[1].price.as_ref().unwrap().amount,
-            amount("16.666666666667", "USD")
+            amount("16.666666666666666667", "USD")
         );
     }
 
@@ -1986,7 +2017,7 @@ mod tests {
         assert_eq!(partial[0].units, number("2"));
         assert_eq!(
             partial[0].cost_basis().unwrap(),
-            Some(number("66.666666666667"))
+            Some(number("66.666666666666666667"))
         );
         assert!(ledger.holdings.is_empty());
         assert!(holdings_at(&ledger, date(4)).is_empty());
@@ -1997,7 +2028,10 @@ mod tests {
             .collect();
         assert_eq!(
             cash_legs,
-            [number("33.333333333333"), number("66.666666666667")]
+            [
+                number("33.333333333333333333"),
+                number("66.666666666666666667")
+            ]
         );
     }
 
@@ -2007,7 +2041,7 @@ mod tests {
         let cash = "Assets:Cash";
         let mut buy = posting(broker, "2", "VTI");
         buy.cost = Some(CostSpec {
-            total_cost: Some(amount("0.000000000002", "USD")),
+            total_cost: Some(amount("0.000000000000000002", "USD")),
             ..CostSpec::default()
         });
         let sell = |units| Posting {
@@ -2017,7 +2051,11 @@ mod tests {
         let mut ledger = ledger(vec![
             open(broker, 1),
             open(cash, 2),
-            transaction(2, 3, vec![buy, posting(cash, "-0.000000000002", "USD")]),
+            transaction(
+                2,
+                3,
+                vec![buy, posting(cash, "-0.000000000000000002", "USD")],
+            ),
             transaction(3, 4, vec![sell("-0.5"), missing(cash)]),
             transaction(4, 5, vec![sell("-1.5"), missing(cash)]),
         ]);
@@ -2025,16 +2063,84 @@ mod tests {
 
         assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
         let acquired = holdings_at(&ledger, date(2));
-        assert_eq!(acquired[0].cost_unit, Some(number("0.000000000001")));
+        assert_eq!(acquired[0].cost_unit, Some(number("0.000000000000000001")));
         let remainder = holdings_at(&ledger, date(3));
         assert_eq!(remainder[0].units, number("1.5"));
         assert_eq!(
             remainder[0].cost_basis().unwrap(),
-            Some(number("0.000000000002"))
+            Some(number("0.000000000000000002"))
         );
         let cash_leg = &ledger.transactions().last().unwrap().postings[1];
-        assert_eq!(cash_leg.units, Some(amount("0.000000000002", "USD")));
+        assert_eq!(cash_leg.units, Some(amount("0.000000000000000002", "USD")));
         assert!(ledger.holdings.is_empty());
+    }
+
+    #[test]
+    fn splitting_a_rounded_unit_cost_conserves_the_acquired_basis() {
+        let mut ledger = ledger(vec![
+            open(BROKER, 1),
+            open(CASH, 2),
+            transaction(
+                2,
+                3,
+                vec![
+                    shares("2.5", Some("0.000000000000000001"), None),
+                    missing(CASH),
+                ],
+            ),
+            transaction(3, 4, vec![shares("-1", None, None), missing(CASH)]),
+            transaction(
+                4,
+                5,
+                vec![
+                    shares("-1.5", Some("0.000000000000000001"), None),
+                    missing(CASH),
+                ],
+            ),
+        ]);
+        book(&mut ledger);
+
+        assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
+        let cash_legs: Vec<_> = ledger
+            .transactions()
+            .map(|txn| txn.postings[1].units.as_ref().unwrap().number)
+            .collect();
+        assert_eq!(
+            cash_legs,
+            [
+                "-0.000000000000000002",
+                "0.000000000000000001",
+                "0.000000000000000001"
+            ]
+            .map(number)
+        );
+        let remaining = holdings_at(&ledger, date(3));
+        assert_eq!(
+            remaining[0].cost_basis().unwrap(),
+            Some(number("0.000000000000000001"))
+        );
+        assert!(holdings_at(&ledger, date(4)).is_empty());
+    }
+
+    #[test]
+    fn merging_same_day_purchases_conserves_each_rounded_cost() {
+        let unit = Some("1.000000000000000001");
+        let mut ledger = ledger(vec![
+            open(BROKER, 1),
+            open(CASH, 2),
+            transaction(2, 3, vec![shares("0.5", unit, None), missing(CASH)]),
+            transaction(2, 4, vec![shares("0.5", unit, None), missing(CASH)]),
+            transaction(3, 5, vec![shares("-1", unit, None), missing(CASH)]),
+        ]);
+        book(&mut ledger);
+
+        assert!(ledger.diagnostics.is_empty(), "{:?}", ledger.diagnostics);
+        let acquired = holdings_at(&ledger, date(2));
+        assert_eq!(acquired[0].cost_basis().unwrap(), Some(Decimal::ONE));
+        let sale = ledger.transactions().last().unwrap();
+        assert_eq!(sale.postings[1].units, Some(amount("1", "USD")));
+        assert!(ledger.holdings.is_empty());
+        assert!(holdings_at(&ledger, date(3)).is_empty());
     }
 
     #[test]

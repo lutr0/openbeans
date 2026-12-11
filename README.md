@@ -88,7 +88,7 @@ Switch between **Trends** (Net Worth curve + click-to-drill-down Monthly Income 
 
 Scroll through 24,000+ transactions smoothly using native GPU virtualization (`El::virtual_rows`). Filter by text (`/`), exact amounts or ranges (`42.50`, `>500`, `100..500`), commodity, flag (`*` / `!`), or pinned **Saved Views** in the sidebar.
 
-- Clicking any row opens the **Source Inspector (`Ctrl+E`)** showing every posting leg, cost lot, price, clickable tags, verbatim `.beancount` source lines (`file:line`), receipt/PDF attachments, and a safe **Open in `$EDITOR`** button.
+- Click an **Account** or **Counter-account** cell to jump straight to that account's Journal. Click elsewhere on a transaction row to open the **Source Inspector (`Ctrl+E`)** with its postings, lots, prices, source lines, and attachments.
 - Filtering to a specific account reveals a collapsible **Account Mini-Dashboard** (opening/closing balance, sparkline, monthly inflow/outflow bars), a **Running Balance** column, and inline **`PASS`/`FAIL` Balance Assertion** checkpoints.
 
 | Journal + Live `.beancount` Inspector | Account Running Balance & Balance Assertions |
